@@ -45,6 +45,25 @@ def _ts(value):
     return datetime.fromisoformat(value) if value else None
 
 
+def _drop_resent(db: Session, imei: str, rows: list) -> list:
+    """Rows not already stored for this device (same device time and event).
+
+    A tracker that doesn't take our ACK sends the same records again on every
+    connection, and each copy gets a new dp_event_id upstream; storing them
+    again would rebuild the same trip and fire the same alerts each time."""
+    times = [r["recorded_at"] for r in rows]
+    seen = {(t, io) for t, io in db.execute(text(
+        "SELECT recorded_at, event_io_id FROM device_events "
+        "WHERE imei = :i AND recorded_at BETWEEN :a AND :b"), {"i": imei, "a": min(times), "b": max(times)})}
+    fresh = []
+    for r in rows:
+        key = (r["recorded_at"], r["event_io_id"])
+        if key not in seen:
+            seen.add(key)
+            fresh.append(r)
+    return fresh
+
+
 def store_delivery(db: Session, message: dict) -> int:
     """Persist one delivery message. Idempotent. Returns the number of new events."""
     imei, group_id = message["imei"], message.get("usergroup_id")
@@ -59,6 +78,9 @@ def store_delivery(db: Session, message: dict) -> int:
         "latitude": e.get("latitude"), "longitude": e.get("longitude"), "altitude": e.get("altitude"),
         "angle": e.get("angle"), "satellites": e.get("satellites"), "speed": e.get("speed"), "io": e.get("io") or {},
     } for e in events]
+    rows = _drop_resent(db, imei, rows)
+    if not rows:
+        return 0
     inserted = db.execute(
         pg_insert(DeviceEvent.__table__).values(rows)
         .on_conflict_do_nothing(index_elements=["dp_event_id"])
