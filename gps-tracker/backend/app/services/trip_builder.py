@@ -21,7 +21,9 @@ vehicle's assigned driver.
 Opening:  trip_start, or a driving position when trip_start was missed.
 Closing:  trip_end, ignition_off, a parked position, a gap > MAX_GAP between
           events (closed at the last event before the gap), or nothing received
-          from the device for STALE_AFTER (closed by the sweep).
+          from the device for STALE_AFTER (closed by the sweep). A trip closed on
+          ignition_off resumes if the device drives again within RESUME_WITHIN
+          before it sends trip_end (a few seconds' "ignition off" at a stop).
 """
 import logging
 import math
@@ -57,6 +59,8 @@ _COUNTERS = {
 SPEED_GAP_MAX = timedelta(minutes=2)
 # Without a trip_start from the device, a trip opens on the first position at this speed (km/h) or more
 IMPLICIT_MIN_SPEED = 5
+# Driving again this soon after ignition off, before the device sends trip_end, continues the trip
+RESUME_WITHIN = timedelta(minutes=2)
 
 
 def _utc(dt: datetime) -> datetime:
@@ -139,6 +143,17 @@ def _close(trip: Trip, reason: str, settings: Optional[dict] = None) -> None:
     trip.ended_at = trip.last_event_at
 
 
+def _resumable(db: Session, imei: str, at: datetime) -> Optional[Trip]:
+    """The trip closed on ignition off within RESUME_WITHIN before `at` that the device hasn't ended
+    (no trip_end yet), or None. A device that takes ignition from its accelerometer or the supply
+    voltage reports ignition off for a few seconds at a stop; driving on continues that trip."""
+    db.flush()   # the session doesn't autoflush; a trip closed earlier in this batch must be found
+    return (db.query(Trip)
+            .filter(Trip.imei == imei, Trip.status == "closed", Trip.close_reason == "ignition_off",
+                    Trip.ended_at <= at, Trip.ended_at >= at - RESUME_WITHIN)
+            .order_by(Trip.ended_at.desc()).first())
+
+
 def process_device(db: Session, imei: str) -> int:
     """Process the next batch of unprocessed events for one device. Does not commit."""
     state = db.get(TripBuilderState, imei)
@@ -182,9 +197,19 @@ def process_device(db: Session, imei: str) -> int:
                 _add(trip, e, code, settings)
                 _close(trip, _CLOSE_REASON[code], settings)
                 trip = None
+            elif code == "trip_end":
+                # The device confirms the trip it ended on ignition off: it can no longer resume
+                ended = _resumable(db, imei, at)
+                if ended is not None:
+                    ended.close_reason = "trip_end"
+                    e.trip_id = ended.id
         elif code == "position" and trip is None:
             if (e.speed or 0) >= IMPLICIT_MIN_SPEED:   # driving; idling with the ignition on is not a trip
-                trip = _open(db, e, "implicit")
+                trip = _resumable(db, imei, at)
+                if trip is not None:
+                    trip.status, trip.close_reason, trip.ended_at = "open", None, None
+                else:
+                    trip = _open(db, e, "implicit")
                 _add(trip, e, code, settings)
         elif trip:
             _add(trip, e, code, settings)
