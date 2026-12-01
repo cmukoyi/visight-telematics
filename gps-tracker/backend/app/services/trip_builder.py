@@ -55,6 +55,8 @@ _COUNTERS = {
 
 
 SPEED_GAP_MAX = timedelta(minutes=2)
+# Without a trip_start from the device, a trip opens on the first position at this speed (km/h) or more
+IMPLICIT_MIN_SPEED = 5
 
 
 def _utc(dt: datetime) -> datetime:
@@ -143,11 +145,14 @@ def process_device(db: Session, imei: str) -> int:
     if state is None:
         state = TripBuilderState(imei=imei, last_event_id=0)
         db.add(state)
-    events = (db.query(DeviceEvent)
-              .filter(DeviceEvent.imei == imei, DeviceEvent.id > state.last_event_id)
-              .order_by(DeviceEvent.recorded_at, DeviceEvent.id).limit(BATCH).all())
-    if not events:
+    # Next batch in arrival order (so nothing is skipped when more than BATCH are waiting)
+    new = (db.query(DeviceEvent)
+           .filter(DeviceEvent.imei == imei, DeviceEvent.id > state.last_event_id)
+           .order_by(DeviceEvent.id).limit(BATCH).all())
+    if not new:
         return 0
+    new_count, bookmark = len(new), max(e.id for e in new)
+    events = _with_rebuild(db, imei, new, state.last_event_id)
     trip = (db.query(Trip).filter(Trip.imei == imei, Trip.status == "open")
             .order_by(Trip.started_at.desc()).first())
     keys = None   # the group's driver keys, loaded when a key first shows up
@@ -178,8 +183,9 @@ def process_device(db: Session, imei: str) -> int:
                 _close(trip, _CLOSE_REASON[code], settings)
                 trip = None
         elif code == "position" and trip is None:
-            trip = _open(db, e, "implicit")
-            _add(trip, e, code, settings)
+            if (e.speed or 0) >= IMPLICIT_MIN_SPEED:   # driving; idling with the ignition on is not a trip
+                trip = _open(db, e, "implicit")
+                _add(trip, e, code, settings)
         elif trip:
             _add(trip, e, code, settings)
         if trip and trip.driver_id is None and e.usergroup_id:
@@ -188,8 +194,32 @@ def process_device(db: Session, imei: str) -> int:
                 keys = keys if keys is not None else drivers_service.key_index(db, e.usergroup_id)
                 trip.driver_id = keys.get(key)
 
-    state.last_event_id = max(state.last_event_id, max(e.id for e in events))
-    return len(events)
+    state.last_event_id = max(state.last_event_id, bookmark)
+    return new_count
+
+
+def _with_rebuild(db: Session, imei: str, new: list, processed_up_to: int) -> list:
+    """The events to run through the builder, in device time.
+
+    Records can arrive late: a tracker uploads its backlog after a loop or a
+    spell without signal, sometimes after newer records already built trips.
+    Trips that reach past the earliest new record are deleted and their
+    stretch is built again together with the new records, so the trips come
+    out as if everything had arrived in order."""
+    earliest = min(_utc(e.recorded_at) for e in new)
+    affected = (db.query(Trip).filter(Trip.imei == imei, Trip.last_event_at > earliest).all())
+    if not affected:
+        return sorted(new, key=lambda e: (_utc(e.recorded_at), e.id))
+    since = min([earliest] + [_utc(t.started_at) for t in affected])
+    ids = [t.id for t in affected]
+    db.query(DeviceEvent).filter(DeviceEvent.trip_id.in_(ids)).update({"trip_id": None}, synchronize_session=False)
+    db.query(Trip).filter(Trip.id.in_(ids)).delete(synchronize_session=False)
+    db.flush()
+    logger.info("Trips for %s rebuilt from %s: records arrived late", imei, since.isoformat())
+    earlier = (db.query(DeviceEvent)
+               .filter(DeviceEvent.imei == imei, DeviceEvent.id <= processed_up_to, DeviceEvent.recorded_at >= since)
+               .all())
+    return sorted(earlier + new, key=lambda e: (_utc(e.recorded_at), e.id))
 
 
 def close_stale(db: Session, now: Optional[datetime] = None) -> int:
