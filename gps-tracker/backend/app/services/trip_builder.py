@@ -143,6 +143,25 @@ def _close(trip: Trip, reason: str, settings: Optional[dict] = None) -> None:
     trip.ended_at = trip.last_event_at
 
 
+# Ignition / movement changes that happen inside a trip without ending it: a tracker that takes
+# ignition from its accelerometer reports "off" for a few seconds at a stop. Not shown to users.
+SWITCH_EVENTS = ("ignition_on", "ignition_off", "movement_start", "movement_stop")
+
+
+def inside_trip(trip: Trip, at: datetime) -> bool:
+    at = _utc(at)
+    return _utc(trip.started_at) < at and (trip.ended_at is None or at < _utc(trip.ended_at))
+
+
+def not_mid_trip_switch():
+    """Filter on DeviceEvent: leave out SWITCH_EVENTS that fall inside one of the device's trips."""
+    from sqlalchemy import and_, exists, not_, or_
+    within = exists().where(and_(
+        Trip.imei == DeviceEvent.imei, Trip.started_at < DeviceEvent.recorded_at,
+        or_(Trip.ended_at.is_(None), Trip.ended_at > DeviceEvent.recorded_at)))
+    return or_(DeviceEvent.event_type.is_(None), DeviceEvent.event_type.notin_(SWITCH_EVENTS), not_(within))
+
+
 def _resumable(db: Session, imei: str, at: datetime) -> Optional[Trip]:
     """The trip closed on ignition off within RESUME_WITHIN before `at` that the device hasn't ended
     (no trip_end yet), or None. A device that takes ignition from its accelerometer or the supply
@@ -184,6 +203,12 @@ def process_device(db: Session, imei: str) -> int:
             trip = None
         if trip and at < _utc(trip.started_at):
             continue  # late, buffered record from before the open trip
+        if (trip is None and code != "trip_start" and code not in _CLOSE_REASON
+                and (e.speed or 0) >= IMPLICIT_MIN_SPEED):
+            # Driving again right after a few seconds of "ignition off": the trip carries on
+            trip = _resumable(db, imei, at)
+            if trip is not None:
+                trip.status, trip.close_reason, trip.ended_at = "open", None, None
 
         if code == "trip_start" and trip and at - _utc(trip.started_at) <= RESTART_GRACE:
             _add(trip, e, code, settings)
@@ -205,11 +230,7 @@ def process_device(db: Session, imei: str) -> int:
                     e.trip_id = ended.id
         elif code == "position" and trip is None:
             if (e.speed or 0) >= IMPLICIT_MIN_SPEED:   # driving; idling with the ignition on is not a trip
-                trip = _resumable(db, imei, at)
-                if trip is not None:
-                    trip.status, trip.close_reason, trip.ended_at = "open", None, None
-                else:
-                    trip = _open(db, e, "implicit")
+                trip = _open(db, e, "implicit")
                 _add(trip, e, code, settings)
         elif trip:
             _add(trip, e, code, settings)

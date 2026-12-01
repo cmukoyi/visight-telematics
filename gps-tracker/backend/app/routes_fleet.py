@@ -20,7 +20,7 @@ from app.models import PortalAlert
 from app.models_dataprofiler import DeviceEvent, ReportSchedule, Trip
 from app.models import UserGroup
 from app.routes_portal import _portal_alert_dict, _scope_alerts, get_portal_user_from_request
-from app.services import access_service, reports_service
+from app.services import access_service, reports_service, trip_builder
 
 router = APIRouter(prefix="/api/portal", tags=["portal-fleet"])
 
@@ -116,6 +116,8 @@ def list_events(request: Request, db: Session = Depends(get_db),
             q = q.filter(DeviceEvent.event_type != "parked_position")
     if before_id:
         q = q.filter(DeviceEvent.id < before_id)
+    # Ignition / movement "off" for a few seconds mid-trip didn't end the trip: not shown
+    q = q.filter(trip_builder.not_mid_trip_switch())
     rows = q.order_by(DeviceEvent.recorded_at.desc(), DeviceEvent.id.desc()).limit(limit).all()
     names = reports_service.group_devices(db, me.usergroup_id)
     from app.routes_catalog import event_labels

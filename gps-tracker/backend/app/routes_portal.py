@@ -2784,8 +2784,9 @@ def get_trip(trip_id: str, request: Request, db: Session = Depends(get_db)):
     points = [[e.latitude, e.longitude, e.speed, e.recorded_at.isoformat()]
               for e in events if e.latitude is not None and e.longitude is not None]
     from app.routes_catalog import event_labels
+    from app.services import trip_builder
     custom = event_labels(db, me.usergroup_id)
-    # Markers: our classified events only; records we can't classify (such as the
+    # Markers: our classified events only, without ignition / movement blips that didn't end the trip; records we can't classify (such as the
     # duration-only IO 243 record that follows each harsh driving event) stay off the map.
     marked = [{
         "id": e.id, "code": e.event_type, "label": custom.get(e.event_type) or event_label(e.event_type, e.event_io_id),
@@ -2793,7 +2794,8 @@ def get_trip(trip_id: str, request: Request, db: Session = Depends(get_db)):
         "recorded_at": e.recorded_at, "latitude": e.latitude, "longitude": e.longitude, "speed": e.speed,
         "io": describe_io(e.io or {}),
     } for e in events
-        if e.event_type in EVENTS and e.event_type not in ("position", "parked_position")]
+        if e.event_type in EVENTS and e.event_type not in ("position", "parked_position")
+        and not (e.event_type in trip_builder.SWITCH_EVENTS and trip_builder.inside_trip(trip, e.recorded_at))]
     from app.services import address_service, drivers_service, vehicle_fuel
     out = _trip_out(trip, _group_device_names(db, me.usergroup_id), _group_drivers(db, me.usergroup_id),
                     fuel_rates=vehicle_fuel.group_rates(db, me.usergroup_id), driver_names=drivers_service.names(db, me.usergroup_id),
