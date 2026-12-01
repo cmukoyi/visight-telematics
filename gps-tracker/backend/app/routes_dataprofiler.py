@@ -4,6 +4,7 @@ Mounted under /api/admin/dataprofiler and protected by the admin auth
 dependency, like the rest of the admin portal API. Reads need viewer,
 writes need manager — the same split as Tag Packages.
 """
+import logging
 import re
 from datetime import datetime
 from typing import List, Optional
@@ -21,6 +22,8 @@ from app.models_admin import AdminUser, TagPackage
 from app.models_dataprofiler import DataExchange, Reseller, ResellerDevice, UnitType
 from app.routes_admin import get_admin_from_request, log_audit
 from app.services import dataprofiler_service as dp
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/admin/dataprofiler",
@@ -764,6 +767,11 @@ def _latest_sessions(imeis: Optional[list] = None) -> Optional[dict]:
         return None
 
 
+# A device is flagged as resending when at least this many records in 24 h were copies it had
+# already sent, and copies are at least half of what it sent (one dropped ACK resends a little).
+RESENDING_MIN = 20
+
+
 @router.get("/connections")
 def connections(request: Request, db: Session = Depends(get_db)):
     """Every registered IMEI with its online state, plus rejected (unregistered) IMEIs in the last 24h."""
@@ -777,9 +785,21 @@ def connections(request: Request, db: Session = Depends(get_db)):
 
     devices = (db.query(ResellerDevice, Reseller.name)
                .join(Reseller, Reseller.id == ResellerDevice.reseller_id).all())
+    try:
+        with engine.connect() as conn:
+            # Records received in the last 24 h, and how many of them the device had already sent
+            traffic = {r["imei"]: r for r in conn.execute(_text(
+                "SELECT imei, coalesce(sum(record_count), 0) AS records, coalesce(sum(duplicates), 0) AS resent "
+                "FROM events_incoming WHERE received_at > now() - interval '24 hours' GROUP BY imei"
+            )).mappings()}
+    except Exception:
+        logger.exception("Connections: 24 h traffic unavailable")   # e.g. the decoder hasn't added the column yet
+        traffic = {}
     out = []
     for d, reseller_name in devices:
         sess = sessions.get(d.imei) or {}
+        t = traffic.get(d.imei) or {}
+        records_24h, resent_24h = int(t.get("records", 0)), int(t.get("resent", 0))
         out.append({
             "imei": d.imei, "label": d.label, "reseller_id": str(d.reseller_id), "reseller_name": reseller_name,
             "unit_type_name": d.unit_type.name if d.unit_type else None, "routing_status": d.status,
@@ -788,6 +808,8 @@ def connections(request: Request, db: Session = Depends(get_db)):
             "disconnected_at": sess.get("disconnected_at"), "remote_addr": sess.get("remote_addr"),
             "packets": sess.get("packets", 0), "records": sess.get("records", 0),
             "close_reason": sess.get("close_reason"),
+            "records_24h": records_24h, "resent_24h": resent_24h,
+            "resending": resent_24h >= RESENDING_MIN and resent_24h * 2 >= records_24h,
         })
     def _activity(x):
         ts = x["last_packet_at"] or x["connected_at"]

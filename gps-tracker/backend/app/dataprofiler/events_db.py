@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS events_incoming (
 CREATE INDEX IF NOT EXISTS ix_events_incoming_new ON events_incoming (id) WHERE status = 'new';
 CREATE INDEX IF NOT EXISTS ix_events_incoming_received ON events_incoming (received_at);
 CREATE INDEX IF NOT EXISTS ix_events_incoming_imei ON events_incoming (imei, received_at DESC);
+-- Records in the packet the device had already sent (dropped by the decoder): a device that
+-- doesn't take our ACK resends the same records on every connection.
+ALTER TABLE events_incoming ADD COLUMN IF NOT EXISTS duplicates INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS events_processed (
     id            BIGSERIAL PRIMARY KEY,

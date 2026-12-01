@@ -4,7 +4,10 @@
 
   decode   raw packets → one processed row per AVL record, tagged with its
            event type, whether the device's package makes it visible, and
-           the Data Exchange it routes to. A device seen for the first time
+           the Data Exchange it routes to. A record the device already sent
+           (same device time and event) is dropped and counted on the packet
+           (events_incoming.duplicates): a device that doesn't take our ACK
+           resends the same records on every connection. A device seen for the first time
            is routed (auto-provisioned on the dashboard) if its reseller's
            exchange is linked. Rows are claimed with FOR UPDATE SKIP LOCKED.
   deliver  visible records → the exchange's durable RabbitMQ queue
@@ -111,6 +114,22 @@ _INSERT_PROCESSED = text(
 )
 
 
+def _already_processed(ev, decoded: list) -> set:
+    """(imei, recorded_at, event_io_id) already in events_processed for the devices and times in this batch."""
+    spans: dict[str, list] = {}
+    for _, records in decoded:
+        for imei, rec in records:
+            lo, hi = spans.get(imei, (rec.timestamp, rec.timestamp))
+            spans[imei] = (min(lo, rec.timestamp), max(hi, rec.timestamp))
+    seen = set()
+    for imei, (lo, hi) in spans.items():
+        for t, io in ev.execute(text(
+                "SELECT recorded_at, event_io_id FROM events_processed "
+                "WHERE imei = :i AND recorded_at BETWEEN :a AND :b"), {"i": imei, "a": lo, "b": hi}):
+            seen.add((imei, _utc(t), io))
+    return seen
+
+
 def decode_batch(events_engine, main_session_factory=SessionLocal) -> int:
     """Decode up to DECODE_BATCH new packets. Returns the number claimed."""
     with events_engine.begin() as ev:
@@ -131,18 +150,29 @@ def decode_batch(events_engine, main_session_factory=SessionLocal) -> int:
                     {"last_event_at": ts}, synchronize_session=False)
             db.commit()
 
-        processed, statuses = [], []
+        processed, statuses, decoded = [], [], []
         for r in rows:
-            ctx = context.get(r["imei"])
             if r["codec"] not in SUPPORTED_CODECS:
-                statuses.append({"id": r["id"], "status": "unsupported", "error": f"codec 0x{r['codec']:02X}"})
+                statuses.append({"id": r["id"], "status": "unsupported", "error": f"codec 0x{r['codec']:02X}",
+                                 "duplicates": 0})
                 continue
             try:
                 _, records = decode_avl_packet(bytes(r["payload"]))
             except ProtocolError as exc:
-                statuses.append({"id": r["id"], "status": "failed", "error": str(exc)})
+                statuses.append({"id": r["id"], "status": "failed", "error": str(exc), "duplicates": 0})
                 continue
-            for rec in records:
+            decoded.append((r, [(r["imei"], rec) for rec in records]))
+
+        seen = _already_processed(ev, decoded)
+        for r, records in decoded:
+            ctx = context.get(r["imei"])
+            duplicates = 0
+            for _, rec in records:
+                key = (r["imei"], _utc(rec.timestamp), rec.event_io_id)
+                if key in seen:
+                    duplicates += 1
+                    continue
+                seen.add(key)
                 event_type = classify_event(rec)
                 visible = is_visible(ctx, event_type)
                 processed.append({
@@ -159,12 +189,13 @@ def decode_batch(events_engine, main_session_factory=SessionLocal) -> int:
                     "visible": visible,
                     "exchange_key": ctx["exchange_key"] if visible else None,
                 })
-            statuses.append({"id": r["id"], "status": "decoded", "error": None})
+            statuses.append({"id": r["id"], "status": "decoded", "error": None, "duplicates": duplicates})
 
         if processed:
             ev.execute(_INSERT_PROCESSED, processed)
         ev.execute(text(
-            "UPDATE events_incoming SET status = :status, error = :error, decoded_at = now() WHERE id = :id"
+            "UPDATE events_incoming SET status = :status, error = :error, duplicates = :duplicates, decoded_at = now() "
+            "WHERE id = :id"
         ), statuses)
     return len(rows)
 

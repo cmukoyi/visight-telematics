@@ -2377,6 +2377,11 @@ html[data-theme="dark"] code, html[data-theme="dark"] pre { background:var(--sur
                                 <div class="stat-value" id="cnRejected">-</div>
                                 <div class="stat-change">Tried to connect, not on the platform</div>
                             </div>
+                            <div class="stat-card">
+                                <div class="stat-label">Resending old data (24h)</div>
+                                <div class="stat-value" id="cnResending">-</div>
+                                <div class="stat-change">Not taking our ACK: send <code>deleterecords</code>, check firmware</div>
+                            </div>
                         </div>
 
                         <div class="card">
@@ -2397,11 +2402,12 @@ html[data-theme="dark"] code, html[data-theme="dark"] pre { background:var(--sur
                                         <th>Session</th>
                                         <th style="text-align:right">Packets</th>
                                         <th style="text-align:right">Records</th>
+                                        <th style="text-align:right" title="Records received in the last 24 h, and how many were copies the device had already sent (dropped)">Resent (24h)</th>
                                         <th>Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody id="cnTable">
-                                    <tr><td colspan="9" style="text-align:center;padding:24px;color:var(--text-secondary)">Loading…</td></tr>
+                                    <tr><td colspan="10" style="text-align:center;padding:24px;color:var(--text-secondary)">Loading…</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -5134,7 +5140,19 @@ dashboard.welcome,Bienvenue</pre>
             document.getElementById('cnRegistered').textContent = devices.length;
             document.getElementById('cnNever').textContent = `${never} never connected`;
             document.getElementById('cnRejected').textContent = cnData.rejected.length;
+            document.getElementById('cnResending').textContent = devices.filter(d => d.resending).length;
             cnRender();
+        }
+
+        // Copies of records the device had already sent (dropped by the decoder), last 24 h
+        function cnResent(d) {
+            const resent = d.resent_24h || 0, total = d.records_24h || 0;
+            if (!resent) return '<span style="color:var(--text-secondary)">0</span>';
+            const pct = total ? Math.round(resent * 100 / total) : 0;
+            const text = `${resent.toLocaleString()} of ${total.toLocaleString()} (${pct}%)`;
+            return d.resending
+                ? `<span class="badge badge-warning" title="Resending old data: the device isn't taking our ACK">${text}</span>`
+                : `<span style="color:var(--text-secondary)">${text}</span>`;
         }
 
         function cnRender() {
@@ -5158,9 +5176,10 @@ dashboard.welcome,Bienvenue</pre>
                     <td>${session}</td>
                     <td style="text-align:right">${d.packets}</td>
                     <td style="text-align:right">${d.records}</td>
+                    <td style="text-align:right">${cnResent(d)}</td>
                     <td><button class="btn btn-sm btn-secondary" onclick="evOpenFor('${dpEsc(d.imei)}')">Events</button></td>
                 </tr>`;
-            }).join('') : `<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--text-secondary)">${cnData.devices.length ? 'No matches.' : 'No IMEIs registered yet — add them under Resellers.'}</td></tr>`;
+            }).join('') : `<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--text-secondary)">${cnData.devices.length ? 'No matches.' : 'No IMEIs registered yet — add them under Resellers.'}</td></tr>`;
 
             document.getElementById('cnRejectedTable').innerHTML = cnData.rejected.length ? cnData.rejected.map(r => `
                 <tr>
