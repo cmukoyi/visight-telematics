@@ -405,6 +405,8 @@ export interface FleetStatusRow {
   odometer_km: number | null; address: string | null;
   /** Last known OBD fuel level (IO 48 %, IO 390 litres) and when it was read */
   fuel_pct: number | null; fuel_l: number | null; fuel_at: string | null;
+  /** Last known OBD engine RPM and when it was read */
+  rpm: number | null; rpm_at: string | null;
 }
 
 // ── Analytics (Reports → Analytics / Expressions) ──

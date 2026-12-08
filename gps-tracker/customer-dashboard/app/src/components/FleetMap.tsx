@@ -7,7 +7,11 @@ import { useBranding } from '../api/hooks';
 import { STATUS } from '../theme';
 import classes from './FleetMap.module.css';
 
-export interface MapVehicle { id: string; name: string; lat: number; lng: number; status: 'active' | 'idle' | 'offline'; heading?: number | null }
+export interface MapVehicle {
+  id: string; name: string; lat: number; lng: number; status: 'active' | 'idle' | 'offline'; heading?: number | null;
+  /** Small readings shown after the name, e.g. OBD fuel level and RPM */
+  readings?: { label: string; value: string; title?: string }[];
+}
 /** A line on the map; `arrows` adds a few direction arrows along it (e.g. a trip). */
 export interface MapRoute { id: string; color: string; coords: [number, number][]; arrows?: boolean }
 
@@ -233,6 +237,11 @@ export const FleetMap = forwardRef<FleetMapHandle, Props>(function FleetMap(
             <div className={`${classes.vehicle} ${v.id === selectedVehicleId ? classes.selected : ''}`}>
               <span className={classes.dot} style={{ background: STATUS[v.status] }} />
               <span className={classes.vehicleName}>{v.name}</span>
+              {v.readings?.map((r) => (
+                <span key={r.label} className={classes.reading} title={r.title}>
+                  <span className={classes.readingLabel}>{r.label}</span> {r.value}
+                </span>
+              ))}
             </div>
           </Marker>
         ))}

@@ -254,12 +254,15 @@ def fleet_status(request: Request, db: Session = Depends(get_db)):
         "SELECT DISTINCT ON (imei) imei, event_type, event_io_id, recorded_at, speed, latitude, longitude, "
         "io->>'16' AS odometer, io->>'239' AS ignition FROM device_events WHERE usergroup_id = :g "
         "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()
-    # Last known OBD fuel level: the newest record that carries it (OBD values only come while
-    # the engine runs, so the latest record often has none). Looked for over the last 90 days.
+    # Last known OBD values: the newest record that carries each (OBD values only come while
+    # the engine runs, so the latest record often has none). Never expired by age.
     fuel = {r["imei"]: r for r in db.execute(text(
         "SELECT DISTINCT ON (imei) imei, recorded_at, io->>'48' AS pct, io->>'390' AS litres FROM device_events "
-        "WHERE usergroup_id = :g AND recorded_at > now() - interval '90 days' "
-        "AND (io->>'48' IS NOT NULL OR io->>'390' IS NOT NULL) "
+        "WHERE usergroup_id = :g AND (io->>'48' IS NOT NULL OR io->>'390' IS NOT NULL) "
+        "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()}
+    rpm = {r["imei"]: r for r in db.execute(text(
+        "SELECT DISTINCT ON (imei) imei, recorded_at, io->>'36' AS rpm FROM device_events "
+        "WHERE usergroup_id = :g AND io->>'36' ~ '^[0-9]+$' "
         "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()}
     custom = event_labels(db, me.usergroup_id)
     describe = Describer(db, me.usergroup_id).prefetch((r["latitude"], r["longitude"]) for r in rows)
@@ -275,6 +278,8 @@ def fleet_status(request: Request, db: Session = Depends(get_db)):
             "odometer_km": round(int(odo) / 1000, 1) if odo and odo.isdigit() else None,
             "address": describe(r["latitude"], r["longitude"]),
             **_fuel_out(fuel.get(r["imei"])),
+            "rpm": int(rpm[r["imei"]]["rpm"]) if r["imei"] in rpm else None,
+            "rpm_at": rpm[r["imei"]]["recorded_at"] if r["imei"] in rpm else None,
         })
     return out
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActionIcon, Badge, Button, Checkbox, CloseButton, Group, MultiSelect, Paper, ScrollArea, Select, Stack, Text,
+  ActionIcon, Badge, Button, Checkbox, CloseButton, Group, MultiSelect, Paper, Progress, ScrollArea, Select, Stack, Text,
   TextInput, Tooltip,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
@@ -40,6 +40,15 @@ const eventColor = (code: string | null, kind: string) =>
 
 const fuelText = (f: FuelReading) =>
   [f.fuel_pct != null ? `${f.fuel_pct} %` : null, f.fuel_l != null ? `${f.fuel_l.toFixed(1)} L` : null].filter(Boolean).join(' · ');
+
+/** Last known OBD fuel level and RPM on a plotted vehicle's marker (only for vehicles that report them). */
+function withObd(m: MapVehicle | null, st: FleetStatusRow | undefined): MapVehicle | null {
+  if (!m || !st) return m;
+  const readings: NonNullable<MapVehicle['readings']> = [];
+  if (st.fuel_pct != null) readings.push({ label: 'Fuel', value: `${st.fuel_pct}%`, title: `Fuel level ${st.fuel_pct}% of tank · read ${dateTime(st.fuel_at)}` });
+  if (st.rpm != null) readings.push({ label: 'RPM', value: st.rpm.toLocaleString(), title: `Engine RPM · read ${dateTime(st.rpm_at)}` });
+  return readings.length ? { ...m, readings } : m;
+}
 
 const RIBBON: { key: Panel; label: Msg; icon: typeof IconCar; permission: string }[] = [
   { key: 'vehicles', label: msg('app.workspace.vehicles', 'Vehicles'), icon: IconCar, permission: 'map.view' },
@@ -96,7 +105,8 @@ export function WorkspacePage() {
   const listed = useMemo(() => vehicles.filter((v) => inGroup(v, group) && (!search ||
     [vehicleName(v), v.imei, detail(v, 'registration'), detail(v, 'driver')].join(' ').toLowerCase().includes(search.toLowerCase()))),
   [vehicles, group, search]);
-  const fleet = useFleetStatus(panel === 'vehicles');
+  // Also while vehicles are plotted: their markers show OBD fuel level and RPM
+  const fleet = useFleetStatus(panel === 'vehicles' || plottedVehicles.size > 0);
   const statusByImei = useMemo(() => new Map((fleet.data ?? []).map((r) => [r.imei, r])), [fleet.data]);
   const groupCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -110,10 +120,10 @@ export function WorkspacePage() {
   const livePos = live?.position;
 
   // ── map layers from plotted state ──
-  const mapVehicles = useMemo(() => vehicles.filter((v) => plottedVehicles.has(v.imei)).map(toMapVehicle)
+  const mapVehicles = useMemo(() => vehicles.filter((v) => plottedVehicles.has(v.imei)).map((v) => withObd(toMapVehicle(v), statusByImei.get(v.imei)))
     .filter(Boolean).map((m) => (m!.id === followImei && livePos
       ? { ...m!, lat: livePos.latitude, lng: livePos.longitude, heading: livePos.heading } : m)) as MapVehicle[],
-  [vehicles, plottedVehicles, followImei, livePos]);
+  [vehicles, plottedVehicles, followImei, livePos, statusByImei]);
   const routes: MapRoute[] = useMemo(() => [...plottedTrips.values()].map((t) => ({
     id: t.id, color: t.color, coords: t.points.map((p) => [p[0], p[1]] as [number, number]), arrows: true,
   })), [plottedTrips]);
@@ -336,7 +346,6 @@ export function WorkspacePage() {
       valueGetter: (p) => (p.data?.latitude != null ? `${p.data.latitude.toFixed(5)}, ${p.data.longitude!.toFixed(5)}` : 'No fix') },
   ];
   const fuelRows = fuel.data ?? [];
-  const showFuelLitres = fuelRows.some((r) => r.fuel_l != null);
 
   // Vehicle grid: actions, then the columns of the Vehicles view (more via the gear)
   type Row = Vehicle & { st?: FleetStatusRow };
@@ -370,15 +379,28 @@ export function WorkspacePage() {
       valueGetter: (p) => p.data?.st?.address ?? (p.data?.latitude ? `${parseFloat(p.data.latitude).toFixed(5)}, ${parseFloat(p.data.longitude!).toFixed(5)}` : '—') },
     { colId: 'odometer', headerName: 'Odometer', valueGetter: (p) => p.data?.st?.odometer_km ?? null, width: 120, type: 'numericColumn',
       valueFormatter: (p) => (p.value == null ? '—' : `${p.value.toLocaleString()} km`) },
-    { colId: 'fuel', headerName: 'Fuel Level', hide: true, width: 120, type: 'numericColumn',
-      headerTooltip: 'Last known OBD fuel level (OBD devices only; read while the engine runs)',
+    { colId: 'fuel', headerName: 'Fuel Level (%)', hide: true, width: 150,
+      headerTooltip: 'Last known fuel level as % of the tank, from the OBD port (blank for vehicles that don’t report it)',
       valueGetter: (p) => p.data?.st?.fuel_pct ?? null,
-      valueFormatter: (p) => {
+      tooltipValueGetter: (p) => {
         const st = p.data?.st;
-        if (p.value == null) return st?.fuel_l != null ? `${st.fuel_l.toFixed(1)} L` : '—';
-        return st?.fuel_l != null ? `${p.value} % · ${st.fuel_l.toFixed(1)} L` : `${p.value} %`;
+        if (!st?.fuel_at) return undefined;
+        return `${st.fuel_pct != null ? `${st.fuel_pct}% of tank` : ''}${st.fuel_l != null ? ` · ${st.fuel_l.toFixed(1)} L` : ''} · read ${dateTime(st.fuel_at)} (${ago(st.fuel_at)})`;
       },
-      tooltipValueGetter: (p) => (p.data?.st?.fuel_at ? `Read ${dateTime(p.data.st.fuel_at)} (${ago(p.data.st.fuel_at)})` : undefined) },
+      cellRenderer: (p: ICellRendererParams<Row>) => {
+        const pct = p.value as number | null;
+        if (pct == null) return p.data?.st?.fuel_l != null ? `${p.data.st.fuel_l.toFixed(1)} L` : null;
+        return (
+          <Group gap={8} h="100%" wrap="nowrap">
+            <Progress value={pct} w={56} size="sm" color={pct <= 15 ? 'red' : pct <= 30 ? 'yellow' : 'teal'} aria-hidden />
+            <Text size="sm">{pct}%</Text>
+          </Group>);
+      } },
+    { colId: 'rpm', headerName: 'RPM', hide: true, width: 110, type: 'numericColumn',
+      headerTooltip: 'Last known engine RPM, from the OBD port (blank for vehicles that don’t report it)',
+      valueGetter: (p) => p.data?.st?.rpm ?? null,
+      valueFormatter: (p) => (p.value == null ? '' : `${p.value.toLocaleString()} rpm`),
+      tooltipValueGetter: (p) => (p.data?.st?.rpm_at ? `Read ${dateTime(p.data.st.rpm_at)} (${ago(p.data.st.rpm_at)})` : undefined) },
     { colId: 'ignition', headerName: 'Ignition', hide: true, valueGetter: (p) => (p.data?.st?.ignition == null ? '—' : p.data.st.ignition ? 'On' : 'Off'), width: 100 },
     { colId: 'driver', headerName: 'Driver', valueGetter: (p) => p.data && (detail(p.data, 'driver') || '—'), width: 140 },
     { colId: 'group', headerName: 'Vehicle group', hide: true, field: 'category_name', valueFormatter: (p) => p.value || '—', width: 150 },
@@ -497,7 +519,7 @@ export function WorkspacePage() {
                   {fuel.isFetching && !fuelRows.length ? <Text size="sm" c="dimmed" p="md">Loading fuel readings…</Text> : <FuelChart rows={fuelRows} />}
                 </div>
                 <div style={{ flex: '1 1 55%', minWidth: 0, minHeight: 0 }}>
-                  <DataGrid rowData={fuelRows} columnDefs={showFuelLitres ? fuelCols.map((c) => (c.colId === 'fuel_l' ? { ...c, hide: false } : c)) : fuelCols}
+                  <DataGrid rowData={fuelRows} columnDefs={fuelCols}
                             loading={fuel.isFetching} stateKey="workspace-fuel" tooltipShowDelay={400}
                             getRowId={(p) => String(p.data.id)} onRowDoubleClicked={(e) => e.data && e.data.latitude != null && toggleFuel(e.data)} />
                 </div>

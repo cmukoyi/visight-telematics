@@ -14,6 +14,8 @@
 .selected { border-color: var(--mantine-color-brand-5); box-shadow: 0 0 0 3px rgba(36, 104, 251, 0.35); }
 .dot { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6); }
 .vehicleName { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.reading { padding-left: 6px; border-left: 1px solid var(--mantine-color-default-border); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.readingLabel { color: var(--mantine-color-dimmed); font-size: 0.85em; }
 
 .point {
   width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
