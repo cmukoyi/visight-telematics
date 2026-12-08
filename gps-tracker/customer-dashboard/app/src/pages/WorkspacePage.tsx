@@ -401,6 +401,21 @@ export function WorkspacePage() {
       valueGetter: (p) => p.data?.st?.rpm ?? null,
       valueFormatter: (p) => (p.value == null ? '' : `${p.value.toLocaleString()} rpm`),
       tooltipValueGetter: (p) => (p.data?.st?.rpm_at ? `Read ${dateTime(p.data.st.rpm_at)} (${ago(p.data.st.rpm_at)})` : undefined) },
+    { colId: 'faults', headerName: 'Fault codes', hide: true, width: 150,
+      headerTooltip: 'Last known engine fault codes, from the OBD port (blank for vehicles that don’t report them)',
+      valueGetter: (p) => {
+        const f = p.data?.st?.fault_codes;
+        return f == null ? null : f.length ? f.map((c) => c.code).join(', ') : 'None';
+      },
+      cellStyle: (p) => (p.value && p.value !== 'None' ? { color: 'var(--mantine-color-red-7)', fontWeight: 600 } : null),
+      tooltipValueGetter: (p) => {
+        const st = p.data?.st;
+        if (!st?.fault_codes || !st.fault_at) return undefined;
+        const when = `${dateTime(st.fault_at)} (${ago(st.fault_at)})`;
+        return st.fault_codes.length
+          ? `${st.fault_codes.map((c) => `${c.code} ${c.description}`).join(' · ')} · read ${when}`
+          : `No fault codes · read ${when}`;
+      } },
     { colId: 'ignition', headerName: 'Ignition', hide: true, valueGetter: (p) => (p.data?.st?.ignition == null ? '—' : p.data.st.ignition ? 'On' : 'Off'), width: 100 },
     { colId: 'driver', headerName: 'Driver', valueGetter: (p) => p.data && (detail(p.data, 'driver') || '—'), width: 140 },
     { colId: 'group', headerName: 'Vehicle group', hide: true, field: 'category_name', valueFormatter: (p) => p.value || '—', width: 150 },

@@ -263,17 +263,16 @@ def fleet_status(request: Request, db: Session = Depends(get_db)):
         "io->>'16' AS odometer, io->>'239' AS ignition FROM device_events WHERE usergroup_id = :g "
         "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()
     # Last known OBD values: the newest record that carries each (OBD values only come while
-    # the engine runs, so the latest record often has none). Never expired by age; fuel skips
-    # the car's unsettled start-up readings (_settled_fuel).
+    # the engine runs, so the latest record often has none). Never expired by age.
     fuel = {r["imei"]: r for r in db.execute(text(
         "SELECT DISTINCT ON (imei) imei, recorded_at, io->>'48' AS pct, io->>'390' AS litres FROM device_events "
         "WHERE usergroup_id = :g AND (io->>'48' IS NOT NULL OR io->>'390' IS NOT NULL) "
         "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()}
-    fuel.update(_settled_fuel(db, fuel))
     rpm = {r["imei"]: r for r in db.execute(text(
         "SELECT DISTINCT ON (imei) imei, recorded_at, io->>'36' AS rpm FROM device_events "
         "WHERE usergroup_id = :g AND io->>'36' ~ '^[0-9]+$' "
         "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()}
+    faults = _last_faults(db, me.usergroup_id)
     custom = event_labels(db, me.usergroup_id)
     describe = Describer(db, me.usergroup_id).prefetch((r["latitude"], r["longitude"]) for r in rows)
     out = []
@@ -290,44 +289,37 @@ def fleet_status(request: Request, db: Session = Depends(get_db)):
             **_fuel_out(fuel.get(r["imei"])),
             "rpm": int(rpm[r["imei"]]["rpm"]) if r["imei"] in rpm else None,
             "rpm_at": rpm[r["imei"]]["recorded_at"] if r["imei"] in rpm else None,
+            **faults.get(r["imei"], {"fault_codes": None, "fault_at": None}),
         })
     return out
 
 
-FUEL_SETTLE_S = 60      # the car's fuel level is unsettled this long after the engine starts
-_ENGINE_STOP_GAP_S = 120  # no records this long while running: the engine was off in between
-_FUEL_LOOKBACK = 200      # records read back to find the last settled reading
+def _last_faults(db, usergroup_id) -> dict:
+    """Last known engine fault codes per OBD vehicle: {"fault_codes": [{"code", "description"}], "fault_at"}.
 
-
-def _settled_fuel(db, newest: dict) -> dict:
-    """The newest fuel reading from after the car's start-up settling, per vehicle.
-
-    Right after the engine starts the car reports a fuel level that is too
-    high and brings it down to the real level over ~20 s (the Jeep reads 37–40 %
-    at start, 33 % once settled). Readings from the first FUEL_SETTLE_S of a
-    run are skipped; a vehicle with no settled reading in its recent records
-    keeps its newest one. A run starts when ignition turns on, or when records
-    resume after a gap of _ENGINE_STOP_GAP_S.
+    From the newest record carrying the fault codes (IO 281) or the DTC count
+    (IO 30): a count of 0, or an empty IO 281, means no faults ([]). A count
+    above 0 without IO 281 in that record keeps the codes last sent.
+    Vehicles that never sent either are left out.
     """
     from sqlalchemy import text
+    from app.services.maintenance_service import describe_dtc
+    g = {"g": str(usergroup_id)}
+    latest = db.execute(text(
+        "SELECT DISTINCT ON (imei) imei, recorded_at, io->>'281' AS codes, io->>'30' AS n FROM device_events "
+        "WHERE usergroup_id = :g AND (io->>'281' IS NOT NULL OR io->>'30' IS NOT NULL) "
+        "ORDER BY imei, recorded_at DESC, id DESC"), g).mappings().all()
+    with_codes = {r["imei"]: r for r in db.execute(text(
+        "SELECT DISTINCT ON (imei) imei, recorded_at, io->>'281' AS codes FROM device_events "
+        "WHERE usergroup_id = :g AND io->>'281' IS NOT NULL ORDER BY imei, recorded_at DESC, id DESC"), g).mappings().all()}
     out = {}
-    for imei, last in newest.items():
-        rows = db.execute(text(
-            "SELECT recorded_at, io->>'48' AS pct, io->>'390' AS litres, io->>'239' AS ignition FROM device_events "
-            "WHERE imei = :i AND recorded_at <= :t ORDER BY recorded_at DESC, id DESC LIMIT :n"),
-            {"i": imei, "t": last["recorded_at"], "n": _FUEL_LOOKBACK}).mappings().all()
-        settled, start, prev_t, prev_on = None, None, None, False
-        for r in reversed(rows):
-            t = r["recorded_at"]
-            on = prev_on if r["ignition"] is None else r["ignition"] == "1"
-            if on and (start is None or not prev_on or (t - prev_t).total_seconds() > _ENGINE_STOP_GAP_S):
-                start = t
-            if (r["pct"] is not None or r["litres"] is not None) and (
-                    not on or (t - start).total_seconds() >= FUEL_SETTLE_S):
-                settled = {"recorded_at": t, "pct": r["pct"], "litres": r["litres"]}
-            prev_t, prev_on = t, on
-        if settled:
-            out[imei] = settled
+    for r in latest:
+        src = r
+        if r["codes"] is None:
+            src = None if r["n"] in ("0", None) else with_codes.get(r["imei"])
+        codes = fault_codes(src["codes"]) if src else []
+        out[r["imei"]] = {"fault_codes": [{"code": c, "description": describe_dtc(c)} for c in codes],
+                          "fault_at": (src or r)["recorded_at"]}
     return out
 
 

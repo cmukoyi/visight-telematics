@@ -416,6 +416,8 @@ export interface FleetStatusRow {
   fuel_pct: number | null; fuel_l: number | null; fuel_at: string | null;
   /** Last known OBD engine RPM and when it was read */
   rpm: number | null; rpm_at: string | null;
+  /** Last known engine fault codes; [] when cleared, null for vehicles that never reported them. */
+  fault_codes: { code: string; description: string }[] | null; fault_at: string | null;
 }
 
 // ── Analytics (Reports → Analytics / Expressions) ──
