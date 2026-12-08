@@ -166,6 +166,21 @@ def io_value(io: dict, io_id: int):
 _DECIMALS = {0.1: 1, 0.01: 2, 0.001: 3}
 
 
+def io_number(io_id: int, raw) -> Optional[float]:
+    """An IO's numeric value in the units we show (signed, scaled), e.g. 14311 → 14.311 V; None if not a number."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    size = _SIGNED.get(io_id)
+    if size and isinstance(raw, int) and 1 << (8 * size - 1) <= raw < 1 << (8 * size):
+        raw -= 1 << (8 * size)
+    scale = IO_ELEMENTS[io_id][3] if io_id in IO_ELEMENTS else None
+    return raw * scale if scale else raw
+
+
+def io_name(io_id: int) -> str:
+    return IO_ELEMENTS[io_id][1] if io_id in IO_ELEMENTS else f"IO {io_id}"
+
+
 def describe_io(io: dict) -> list[dict]:
     """Readable IO elements: [{id, key, name, value, display}], known IDs first."""
     out = []
@@ -216,8 +231,8 @@ EVENTS: dict[str, tuple[str, str, str]] = {
     "harsh_cornering":    ("Harsh cornering",       "harsh_cornering",    "alert"),
     "crash":              ("Crash detected",        "crash",              "alert"),
     "towing":             ("Towing",                "towing",             "alert"),
-    "power_cut":          ("External power cut",    "power_cut",          "alert"),
-    "power_restored":     ("External power restored", "power_cut",        "info"),
+    "power_cut":          ("Device unplugged / power cut", "power_cut",    "alert"),
+    "power_restored":     ("Device plugged in / power restored", "power_cut", "info"),
     "gnss_jamming":       ("GNSS jamming",          "gnss_jamming",       "alert"),
     "gnss_jamming_end":   ("GNSS jamming ended",    "gnss_jamming",       "info"),
     "geofence_enter":     ("Geofence entered",      "geofence",           "info"),
@@ -273,7 +288,7 @@ CATEGORIES: list[dict] = [
     {"key": "crash",              "label": "Crash detection"},
     {"key": "towing",             "label": "Towing detection"},
     {"key": "engine_fault",       "label": "Engine fault codes (OBD)"},
-    {"key": "power_cut",          "label": "External power disconnected"},
+    {"key": "power_cut",          "label": "Device unplugged / power cut"},
     {"key": "gnss_jamming",       "label": "GNSS jamming"},
     {"key": "geofence",           "label": "Geofence (device-side)"},
     {"key": "panic",              "label": "Alarm / panic"},

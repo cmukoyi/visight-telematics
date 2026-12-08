@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ActionIcon, Alert, Anchor, Badge, Breadcrumbs, Button, Checkbox, Group, MultiSelect, Paper, Select,
+  ActionIcon, Alert, Anchor, Badge, Breadcrumbs, Button, Checkbox, Group, MultiSelect, NumberInput, Paper, Select,
   Stack, Switch, TagsInput, Text, TextInput, Textarea, Title, Tooltip,
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
@@ -11,7 +11,7 @@ import { IconBellRinging, IconInfoCircle, IconMail, IconPencil, IconPlus, IconTr
 import { useQueryClient } from '@tanstack/react-query';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import { api } from '../api/client';
-import { useCan, useCategories, useEventTypeGroups, useEventTypeList, usePlaceGroups, usePlaces, useRules, useRulesMeta, useVehicles } from '../api/hooks';
+import { useCan, useCategories, useEventTypeGroups, useEventTypeList, usePlaceGroups, usePlaces, useRuleIoElements, useRules, useRulesMeta, useVehicles } from '../api/hooks';
 import { detail, type NotificationRule } from '../api/types';
 import { EditorShell, firstError } from '../components/EditorShell';
 import { DataGrid } from '../components/DataGrid';
@@ -21,10 +21,14 @@ import classes from './NotificationRulesPage.module.css';
 const ALL = '__all__';
 type RuleForm = {
   name: string; rule_type: string; category: string; place_ids: string[]; place_group_ids: string[]; event_group_id: string | null; event_codes: string[];
+  io_conditions: CondForm[];
   on_entry: boolean; on_exit: boolean;
   email_enabled: boolean; email_recipients: string[]; email_message: string; is_active: boolean;
 };
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+/** A condition being edited: Select values are strings; value is '' until entered. */
+type CondForm = { io: string | null; op: string; value: number | string };
+const NEEDS_VALUE = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte']);
 
 export function NotificationRulesPage() {
   const qc = useQueryClient();
@@ -46,18 +50,36 @@ export function NotificationRulesPage() {
   }, [eventTypes]);
   const placeGroupName = useMemo(() => new Map(placeGroups.map((g) => [g.id, g.name])), [placeGroups]);
   const { data: vehicles = [] } = useVehicles();
+  const { data: ioMeta } = useRuleIoElements(manage);
+  const ioById = useMemo(() => new Map((ioMeta?.elements ?? []).map((e) => [String(e.id), e])), [ioMeta]);
+  // IOs to pick from: the ones your devices send first, then every other one we know
+  const ioOptions = useMemo(() => {
+    const opt = (e: NonNullable<typeof ioMeta>['elements'][number]) => ({ value: String(e.id), label: `${e.name}${e.name.startsWith('IO ') ? '' : ` (IO ${e.id})`}` });
+    const els = ioMeta?.elements ?? [];
+    return [{ group: 'Sent by your devices (last 7 days)', items: els.filter((e) => e.seen).map(opt) },
+            { group: 'Other IO elements', items: els.filter((e) => !e.seen).map(opt) }].filter((g) => g.items.length);
+  }, [ioMeta]);
   const [editing, setEditing] = useState<NotificationRule | 'new' | null>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const placeName = useMemo(() => new Map(places.map((p) => [p.id, p.name])), [places]);
 
   const form = useForm<RuleForm>({
     initialValues: { name: '', rule_type: 'geofence', category: ALL, place_ids: [], place_group_ids: [], event_group_id: null, event_codes: [],
+                     io_conditions: [],
                      on_entry: true, on_exit: true,
                      email_enabled: false, email_recipients: [], email_message: '', is_active: true },
     validate: {
       name: (v) => (v.trim() ? null : 'Enter a name'),
       on_exit: (v, all) => (all.rule_type !== 'geofence' || v || all.on_entry ? null : 'Choose entry, exit or both'),
-      event_codes: (v, all) => (all.rule_type !== 'event' || v.length || all.event_group_id ? null : 'Choose at least one event'),
+      event_codes: (v, all) => (all.rule_type !== 'event' || v.length || all.event_group_id || all.io_conditions.length ? null
+        : 'Choose at least one event, or add a condition below'),
+      io_conditions: {
+        io: (v, all) => (all.rule_type !== 'event' || v ? null : 'Choose an IO element'),
+        value: (v, all, path) => {
+          const c = all.io_conditions[Number(path.split('.')[1])];
+          return all.rule_type !== 'event' || !NEEDS_VALUE.has(c.op) || (v !== '' && v != null) ? null : 'Enter a value';
+        },
+      },
       email_recipients: (v, all) => (!all.email_enabled ? null : v.length === 0 ? 'Add at least one email address'
         : v.some((e) => !EMAIL.test(e)) ? 'One of the addresses is not valid' : v.length > 20 ? 'At most 20 addresses' : null),
     },
@@ -69,12 +91,17 @@ export function NotificationRulesPage() {
     else form.setValues({
       name: r.name, rule_type: r.rule_type, category: r.category ?? ALL, place_ids: r.place_ids,
       place_group_ids: r.place_group_ids ?? [], event_group_id: r.event_group_id, event_codes: r.event_codes ?? [], on_entry: r.on_entry,
+      io_conditions: (r.io_conditions ?? []).map((c) => ({ io: String(c.io), op: c.op, value: c.value ?? '' })),
       on_exit: r.on_exit, email_enabled: r.email_enabled, email_recipients: r.email_recipients,
       email_message: r.email_message ?? meta?.default_message ?? '', is_active: r.is_active,
     });
     setEditing(r);
   };
-  const toJson = (v: RuleForm) => ({ ...v, category: v.category === ALL ? null : v.category, email_message: v.email_message || null });
+  const toJson = (v: RuleForm) => ({
+    ...v, category: v.category === ALL ? null : v.category, email_message: v.email_message || null,
+    io_conditions: v.rule_type !== 'event' ? [] : v.io_conditions.filter((c) => c.io).map((c) => ({
+      io: Number(c.io), op: c.op, value: NEEDS_VALUE.has(c.op) || (c.op === 'event' && c.value !== '') ? Number(c.value) : null })),
+  });
   const refresh = () => qc.invalidateQueries({ queryKey: ['notification-rules'] });
   const save = (andNew: boolean) => form.onSubmit(async (v) => {
     try {
@@ -130,7 +157,8 @@ export function NotificationRulesPage() {
         const r = p.data;
         if (!r) return '';
         if (r.rule_type === 'event') return [...(r.event_codes ?? []).map((c) => eventName.get(c) ?? c),
-          ...(r.event_group_id ? [`${eventGroupName.get(r.event_group_id) ?? '?'} (group)`] : [])].join(', ');
+          ...(r.event_group_id ? [`${eventGroupName.get(r.event_group_id) ?? '?'} (group)`] : []),
+          ...(r.io_conditions_text ?? [])].join(', ');
         const names = [...r.place_ids.map((id) => placeName.get(id) ?? '?'), ...(r.place_group_ids ?? []).map((id) => `${placeGroupName.get(id) ?? '?'} (group)`)];
         return names.length ? names.join(', ') : 'All places';
       } },
@@ -206,6 +234,41 @@ export function NotificationRulesPage() {
                 <Select label="…and an event type group" placeholder="Optional" clearable data={eventGroups.map((g) => ({ value: g.id, label: g.name }))}
                         {...form.getInputProps('event_group_id')} />
               )}
+              <div>
+                <Text size="sm" fw={500}>…or when the device sends</Text>
+                <Text size="xs" c="dimmed" mb={6}>Any IO element the unit reports, e.g. Unplug = Unplugged, Fuel level &lt; 15 %, External voltage &lt; 6 V.
+                  An alert is raised when the condition becomes true, not again while it stays true.</Text>
+                <Stack gap="xs">
+                  {form.values.io_conditions.map((c, i) => {
+                    const el = c.io ? ioById.get(c.io) : undefined;
+                    const needsValue = NEEDS_VALUE.has(c.op);
+                    const valueProps = form.getInputProps(`io_conditions.${i}.value`);
+                    return (
+                      <Group key={i} gap="xs" align="flex-start" wrap="nowrap">
+                        <Select w={300} placeholder="IO element" searchable data={ioOptions} maxDropdownHeight={320}
+                                nothingFoundMessage="No IO element with that name or number" aria-label="IO element"
+                                {...form.getInputProps(`io_conditions.${i}.io`)} />
+                        <Select w={190} allowDeselect={false} aria-label="Condition" data={ioMeta?.ops ?? []}
+                                {...form.getInputProps(`io_conditions.${i}.op`)} />
+                        {(needsValue || c.op === 'event') && (el?.values.length
+                          ? <Select w={200} aria-label="Value" placeholder={c.op === 'event' ? 'Any value' : 'Value'} clearable={c.op === 'event'}
+                                    data={el.values.map((v) => ({ value: String(v.value), label: `${v.label} (${v.value})` }))}
+                                    value={c.value === '' ? null : String(c.value)} error={valueProps.error}
+                                    onChange={(v) => form.setFieldValue(`io_conditions.${i}.value`, v ?? '')} />
+                          : <NumberInput w={200} aria-label="Value" placeholder={c.op === 'event' ? 'Any value' : 'Value'} decimalScale={3}
+                                         rightSection={el?.unit ? <Text size="xs" c="dimmed">{el.unit}</Text> : undefined} rightSectionWidth={56}
+                                         {...valueProps} />)}
+                        <ActionIcon variant="subtle" color="red" mt={6} aria-label="Remove condition"
+                                    onClick={() => form.removeListItem('io_conditions', i)}><IconTrash size={16} /></ActionIcon>
+                      </Group>
+                    );
+                  })}
+                  <Group>
+                    <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} disabled={form.values.io_conditions.length >= 10}
+                            onClick={() => form.insertListItem('io_conditions', { io: null, op: 'eq', value: '' })}>Add condition</Button>
+                  </Group>
+                </Stack>
+              </div>
             </Stack>
           ) : (
             <Stack maw={720}>

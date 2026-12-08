@@ -437,6 +437,7 @@ class NotificationRule(Base):
     place_group_ids  = Column(JSON, nullable=True)        # places in these groups too
     event_group_id   = Column(UUID(as_uuid=True), ForeignKey("event_type_groups.id", ondelete="SET NULL"), nullable=True)
     event_codes      = Column(JSON, nullable=True)        # rule_type 'event': these event types too (dictionary.EVENTS codes)
+    io_conditions    = Column(JSON, nullable=True)        # rule_type 'event': and/or any IO the device sends: [{io, op, value}]
     on_entry         = Column(Boolean, nullable=False, default=True)
     on_exit          = Column(Boolean, nullable=False, default=True)
     email_enabled    = Column(Boolean, nullable=False, default=False)

@@ -327,6 +327,13 @@ export interface ThemeSettings {
   style?: 'standard' | 'night';
 }
 
+/** A rule condition on any IO element the device sends (values in the units shown, e.g. 6 = 6 V). */
+export interface IoCondition { io: number; op: string; value: number | null }
+export interface RuleIoElements {
+  elements: { id: number; name: string; unit: string | null; seen: boolean; values: { value: number; label: string }[] }[];
+  ops: { value: string; label: string }[];
+}
+
 export interface NotificationRule {
   id: string;
   name: string;
@@ -337,6 +344,8 @@ export interface NotificationRule {
   place_group_ids: string[];
   event_group_id: string | null;
   event_codes: string[];
+  io_conditions: IoCondition[];
+  io_conditions_text: string[];
   on_entry: boolean;
   on_exit: boolean;
   email_enabled: boolean;

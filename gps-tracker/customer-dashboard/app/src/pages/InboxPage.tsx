@@ -23,7 +23,7 @@ const TYPE_LABELS: Record<string, string> = {
   towing: 'Towing', power_cut: 'Power cut', panic: 'Panic', package_expiry: 'Package expiry',
   maintenance_due: 'Maintenance due', maintenance_overdue: 'Maintenance overdue',
   licence_expiring: 'Licence expiring', licence_expired: 'Licence expired', breakdown: 'Breakdown',
-  event_engine_fault: 'Engine fault code', event_engine_fault_cleared: 'Engine fault codes cleared',
+  event_engine_fault: 'Engine fault code', io_rule: 'Custom rule', event_engine_fault_cleared: 'Engine fault codes cleared',
 };
 const typeLabel = (t: string) => TYPE_LABELS[t] ?? t.replace(/^event_/, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 /** The server's summary line ("Jeep Compass (DH68DMZN) left Home at 32 km/h after 2h 05m there"),

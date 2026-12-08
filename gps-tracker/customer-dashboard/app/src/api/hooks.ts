@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, qs } from './client';
 import { getSession, saveAccess } from '../auth/session';
 import type {
-  Alert, Branding, Category, FuelReading, DataExchangeStatus, DeviceEvent, EventTypes, GroupTheme, Kpis, LivePosition, Me,
+  Alert, Branding, Category, FuelReading, RuleIoElements, DataExchangeStatus, DeviceEvent, EventTypes, GroupTheme, Kpis, LivePosition, Me,
   NotificationRule, Permission, Place, PortalUserRow, ReportDef, ReportSchedule, Role, RulesMeta, SecurityGroup, Trip,
   TripDetail, Vehicle, VehicleStatus, Driver, TimeProfile, PlaceGroup, EventTypeRow, EventTypeGroup, AuditRow, AnalyticsCatalog, AnalyticsPageDef, AnalyticsExpression, AnalyticsResult, Visual, GeofenceRow, NotificationPrefs, FleetStatusRow,
 } from './types';
@@ -151,6 +151,8 @@ export const useSecurityGroups = () =>
 export const useRules = (enabled = true) =>
   useQuery({ queryKey: ['notification-rules'], queryFn: () => api<NotificationRule[]>('/api/portal/notification-rules'), enabled });
 
+export const useRuleIoElements = (enabled = true) =>
+  useQuery({ queryKey: ['rule-io-elements'], queryFn: () => api<RuleIoElements>('/api/portal/notification-rules/io-elements'), enabled, staleTime: 300_000 });
 export const useRulesMeta = () =>
   useQuery({ queryKey: ['notification-rules-meta'], queryFn: () => api<RulesMeta>('/api/portal/notification-rules/meta'), staleTime: Infinity });
 
