@@ -108,6 +108,9 @@ export const DataGrid = forwardRef<AgGridReact, Props>(function DataGrid(
         defaultColDef={{ sortable: true, resizable: true, filter: true, minWidth: 90, ...defaultColDef }}
         overlayNoRowsTemplate='<span style="opacity:.7">Nothing to show for these filters.</span>'
         columnDefs={defs}
+        // Keep the user's column order when columnDefs are passed again; without it every re-render
+        // (the Workspace's 15 s refresh) put dragged columns back and saved that over their layout
+        maintainColumnOrder={!!stateKey}
         onGridReady={ready}
         onColumnMoved={(e) => e.finished && save(e)}
         onColumnResized={(e) => e.finished && save(e)}
