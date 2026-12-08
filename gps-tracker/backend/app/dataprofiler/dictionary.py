@@ -12,6 +12,7 @@ Sources: Teltonika "Data Sending Parameters ID" wiki pages for FMB/FMC
 devices, checked against packets from an FMC125 (trip start 250=1, periodic
 event 0, trip stop 250=0).
 """
+import re
 from typing import Optional
 
 # ---------------------------------------------------------------------------
@@ -132,6 +133,8 @@ IO_ODOMETER = 16
 IO_TRIP_ODOMETER = 199
 IO_IGNITION = 239
 IO_MOVEMENT = 240
+IO_DTC_COUNT = 30
+IO_FAULT_CODES = 281
 CRASH_DETECTED = (1, 6)       # IO 247 values for the crash itself (6: device not calibrated)
 IO_OBD_FUEL_LEVEL = 48        # %
 IO_OBD_OEM_FUEL_LEVEL = 390   # l ×0.1
@@ -221,6 +224,8 @@ EVENTS: dict[str, tuple[str, str, str]] = {
     "geofence_exit":      ("Geofence exited",       "geofence",           "info"),
     "panic":              ("Alarm / panic",         "panic",              "alert"),
     "digital_input":      ("Digital input change",  "digital_input",      "info"),
+    "engine_fault":       ("Engine fault code",     "engine_fault",       "alert"),
+    "engine_fault_cleared": ("Engine fault codes cleared", "engine_fault", "info"),
 }
 
 # What in the Teltonika record produces each event (shown in the admin Dictionary).
@@ -251,6 +256,8 @@ EVENT_SOURCES: dict[str, str] = {
     "geofence_exit": "Event IO 155–174 (Geofence zone 1–20) or 175 (Auto geofence) = 0",
     "panic": "Event IO 236 (Alarm)",
     "digital_input": "Event IO 1–3 (Digital input 1–3)",
+    "engine_fault": "Event IO 281 (OBD fault codes) with one or more codes, e.g. P0113",
+    "engine_fault_cleared": "Event IO 281 with no codes, or event IO 30 (OBD fault code count) = 0",
 }
 
 CATEGORIES: list[dict] = [
@@ -265,6 +272,7 @@ CATEGORIES: list[dict] = [
     {"key": "harsh_cornering",    "label": "Harsh cornering"},
     {"key": "crash",              "label": "Crash detection"},
     {"key": "towing",             "label": "Towing detection"},
+    {"key": "engine_fault",       "label": "Engine fault codes (OBD)"},
     {"key": "power_cut",          "label": "External power disconnected"},
     {"key": "gnss_jamming",       "label": "GNSS jamming"},
     {"key": "geofence",           "label": "Geofence (device-side)"},
@@ -275,6 +283,17 @@ CATEGORY_KEYS = {c["key"] for c in CATEGORIES}
 
 _GREEN_DRIVING = {1: "harsh_acceleration", 2: "harsh_braking", 3: "harsh_cornering"}
 _GREEN_DRIVING_IOS = (253, 254, 243)  # type, value, duration: each can be the record's event IO
+def fault_codes(raw) -> list[str]:
+    """OBD fault codes from an IO 281 value (ASCII text, or the hex of it), e.g. ["P0113", "P0300"]."""
+    text = raw if isinstance(raw, str) else ""
+    if text and re.fullmatch(r"[0-9a-fA-F]+", text) and len(text) % 2 == 0:
+        try:
+            text = bytes.fromhex(text).decode("ascii", "ignore")
+        except ValueError:
+            pass
+    return re.findall(r"\b[PCBU][0-9A-F]{4}\b", text.upper())
+
+
 _ON_OFF_EVENTS = {
     239: ("ignition_off", "ignition_on"),
     240: ("movement_stop", "movement_start"),
@@ -311,6 +330,11 @@ def classify(event_io_id: int, io: dict) -> Optional[str]:
         return "panic"
     if event_io_id in (1, 2, 3):
         return "digital_input"
+    if event_io_id == IO_FAULT_CODES:
+        return "engine_fault" if fault_codes(value) else "engine_fault_cleared"
+    if event_io_id == IO_DTC_COUNT:
+        # The codes themselves come with event IO 281; a count falling to 0 is the clear
+        return "engine_fault_cleared" if value == 0 else None
     return None
 
 

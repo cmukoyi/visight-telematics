@@ -15,8 +15,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dataprofiler.dictionary import (CATEGORIES, EVENTS, IO_IGNITION, IO_OBD_FUEL_LEVEL, IO_OBD_OEM_FUEL_LEVEL, IO_ODOMETER,
-                                         describe_io, event_label, io_value)
+from app.dataprofiler.dictionary import (CATEGORIES, EVENTS, IO_FAULT_CODES, IO_IGNITION, IO_OBD_FUEL_LEVEL, IO_OBD_OEM_FUEL_LEVEL, IO_ODOMETER,
+                                         describe_io, event_label, fault_codes, io_value)
 from app.models import PortalAlert
 from app.models_dataprofiler import DeviceEvent, ReportSchedule, Trip
 from app.models import UserGroup
@@ -126,7 +126,7 @@ def list_events(request: Request, db: Session = Depends(get_db),
     return {
         "rows": [{
             "id": e.id, "imei": e.imei, "device_name": names.get(e.imei, e.imei),
-            "code": e.event_type, "label": custom.get(e.event_type) or event_label(e.event_type, e.event_io_id),
+            "code": e.event_type, "label": _with_faults(custom.get(e.event_type) or event_label(e.event_type, e.event_io_id), e),
             "kind": EVENTS[e.event_type][2] if e.event_type in EVENTS else "info",
             "recorded_at": e.recorded_at, "latitude": e.latitude, "longitude": e.longitude,
             "speed": e.speed, "trip_id": str(e.trip_id) if e.trip_id else None,
@@ -135,6 +135,14 @@ def list_events(request: Request, db: Session = Depends(get_db),
         } for e in rows],
         "next_before_id": rows[-1].id if len(rows) == limit else None,
     }
+
+
+def _with_faults(label: str, e) -> str:
+    """"Engine fault code: P0113" — the codes after the label of an engine fault event."""
+    if e.event_type != "engine_fault":
+        return label
+    codes = fault_codes(io_value(e.io or {}, IO_FAULT_CODES))
+    return f"{label}: {', '.join(codes)}" if codes else label
 
 
 @router.get("/fuel-levels")

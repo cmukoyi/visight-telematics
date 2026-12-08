@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
-from app.dataprofiler.dictionary import EVENTS
+from app.dataprofiler.dictionary import EVENTS, IO_FAULT_CODES, io_value
 from app.models import BLETag, EventTypeGroup, EventTypeSetting, NotificationRule, UserGroup
 from app.services import geofence_engine
 from app.services import portal_alert_service as alerts
@@ -61,13 +61,19 @@ def process(db: Session, imei: str, usergroup_id, rows: list) -> int:
         if not matching:
             continue
         label = labels.get(code) or (EVENTS[code][0] if code in EVENTS else code)
+        faults = ""
+        if code == "engine_fault":
+            from app.services.maintenance_service import describe_faults
+            faults = describe_faults(io_value(row.get("io") or {}, IO_FAULT_CODES))
+            if faults:
+                label = f"{label}: {faults}"
         when = _utc(row["recorded_at"]).astimezone(tz)
         values = {"vehicle": vehicle, "imei": imei, "place": "", "event": label,
                   "time": when.strftime("%d %b %Y %H:%M"), "speed": row.get("speed") or 0,
                   **{k: geofence_engine.vehicle_detail(tag, k) or "—" for k in ("registration", "make", "model", "year", "driver")}}
         title = f"{vehicle}: {label}"
         message = f"{vehicle} reported {label} at {values['time']} ({values['speed']} km/h)."
-        meta = {"imei": imei, "event_code": code, "event_label": label, "latitude": row.get("latitude"),
+        meta = {"imei": imei, "event_code": code, "event_label": label, **({"fault_codes": faults} if faults else {}), "latitude": row.get("latitude"),
                 "longitude": row.get("longitude"), "speed": row.get("speed"), "recorded_at": _utc(row["recorded_at"]).isoformat(),
                 "rules": [r.name for r in matching], "registration": values["registration"]}
         try:

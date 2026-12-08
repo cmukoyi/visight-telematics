@@ -33,7 +33,7 @@ const TRIP_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#db2777', '#08
 
 const EVENT_COLORS: Record<string, string> = {
   trip_start: '#16a34a', trip_end: '#dc2626', overspeed: '#ea580c', harsh_braking: '#b91c1c',
-  harsh_acceleration: '#b91c1c', harsh_cornering: '#b91c1c', idling_start: '#ca8a04', crash: '#7f1d1d',
+  harsh_acceleration: '#b91c1c', harsh_cornering: '#b91c1c', idling_start: '#ca8a04', crash: '#7f1d1d', engine_fault: '#c2410c', engine_fault_cleared: '#16a34a',
 };
 const eventColor = (code: string | null, kind: string) =>
   (code && EVENT_COLORS[code]) || (kind === 'alert' ? '#ef4444' : kind === 'position' ? '#64748b' : '#0ea5e9');

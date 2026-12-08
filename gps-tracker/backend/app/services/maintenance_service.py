@@ -27,7 +27,6 @@ In Progress, otherwise Booked.
 """
 import calendar
 import logging
-import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -394,7 +393,9 @@ IO_FAULT_CODES = "281"
 _DTC_SYSTEM = {"P": "Powertrain", "C": "Chassis", "B": "Body", "U": "Network"}
 _DTC_TEXT = {
     "P0100": "Mass air flow circuit malfunction", "P0101": "Mass air flow circuit range/performance",
-    "P0110": "Intake air temperature circuit malfunction", "P0115": "Engine coolant temperature circuit malfunction",
+    "P0110": "Intake air temperature circuit malfunction",
+    "P0111": "Intake air temperature circuit range/performance", "P0112": "Intake air temperature circuit low input",
+    "P0113": "Intake air temperature circuit high input", "P0115": "Engine coolant temperature circuit malfunction",
     "P0120": "Throttle position sensor circuit malfunction", "P0130": "O2 sensor circuit malfunction (bank 1 sensor 1)",
     "P0171": "System too lean (bank 1)", "P0172": "System too rich (bank 1)", "P0174": "System too lean (bank 2)",
     "P0300": "Random/multiple cylinder misfire detected", "P0301": "Cylinder 1 misfire detected",
@@ -432,13 +433,13 @@ def describe_dtc(code: str) -> str:
 
 def _fault_codes(raw) -> list:
     """Codes from an IO 281 value (ASCII text, or hex of it), e.g. "P0300,P0171"."""
-    text = raw if isinstance(raw, str) else ""
-    if text and re.fullmatch(r"[0-9a-fA-F]+", text) and len(text) % 2 == 0:
-        try:
-            text = bytes.fromhex(text).decode("ascii", "ignore")
-        except ValueError:
-            pass
-    return re.findall(r"\b[PCBU][0-9A-F]{4}\b", text.upper())
+    from app.dataprofiler.dictionary import fault_codes
+    return fault_codes(raw)
+
+
+def describe_faults(raw) -> str:
+    """"P0113 Intake air temperature circuit high input" for an IO 281 value; codes joined by "; "."""
+    return "; ".join(f"{c} {describe_dtc(c)}" for c in _fault_codes(raw))
 
 
 def dtc_events(db: Session, imei: str, start: datetime, end: datetime) -> list:
