@@ -254,6 +254,13 @@ def fleet_status(request: Request, db: Session = Depends(get_db)):
         "SELECT DISTINCT ON (imei) imei, event_type, event_io_id, recorded_at, speed, latitude, longitude, "
         "io->>'16' AS odometer, io->>'239' AS ignition FROM device_events WHERE usergroup_id = :g "
         "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()
+    # Last known OBD fuel level: the newest record that carries it (OBD values only come while
+    # the engine runs, so the latest record often has none). Looked for over the last 90 days.
+    fuel = {r["imei"]: r for r in db.execute(text(
+        "SELECT DISTINCT ON (imei) imei, recorded_at, io->>'48' AS pct, io->>'390' AS litres FROM device_events "
+        "WHERE usergroup_id = :g AND recorded_at > now() - interval '90 days' "
+        "AND (io->>'48' IS NOT NULL OR io->>'390' IS NOT NULL) "
+        "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()}
     custom = event_labels(db, me.usergroup_id)
     describe = Describer(db, me.usergroup_id).prefetch((r["latitude"], r["longitude"]) for r in rows)
     out = []
@@ -267,8 +274,22 @@ def fleet_status(request: Request, db: Session = Depends(get_db)):
             "ignition": None if r["ignition"] is None else r["ignition"] == "1",
             "odometer_km": round(int(odo) / 1000, 1) if odo and odo.isdigit() else None,
             "address": describe(r["latitude"], r["longitude"]),
+            **_fuel_out(fuel.get(r["imei"])),
         })
     return out
+
+
+def _fuel_out(r) -> dict:
+    """fuel_pct (IO 48), fuel_l (IO 390 ×0.1) and when they were read; None when not known."""
+    def num(v):
+        try:
+            return float(v) if v is not None else None
+        except ValueError:
+            return None
+    pct, litres = (num(r["pct"]), num(r["litres"])) if r else (None, None)
+    return {"fuel_pct": int(pct) if pct is not None else None,
+            "fuel_l": round(litres * 0.1, 1) if litres is not None else None,
+            "fuel_at": r["recorded_at"] if r else None}
 
 
 @router.get("/vehicle-status")

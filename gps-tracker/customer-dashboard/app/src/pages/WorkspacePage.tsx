@@ -370,6 +370,15 @@ export function WorkspacePage() {
       valueGetter: (p) => p.data?.st?.address ?? (p.data?.latitude ? `${parseFloat(p.data.latitude).toFixed(5)}, ${parseFloat(p.data.longitude!).toFixed(5)}` : '—') },
     { colId: 'odometer', headerName: 'Odometer', valueGetter: (p) => p.data?.st?.odometer_km ?? null, width: 120, type: 'numericColumn',
       valueFormatter: (p) => (p.value == null ? '—' : `${p.value.toLocaleString()} km`) },
+    { colId: 'fuel', headerName: 'Fuel Level', hide: true, width: 120, type: 'numericColumn',
+      headerTooltip: 'Last known OBD fuel level (OBD devices only; read while the engine runs)',
+      valueGetter: (p) => p.data?.st?.fuel_pct ?? null,
+      valueFormatter: (p) => {
+        const st = p.data?.st;
+        if (p.value == null) return st?.fuel_l != null ? `${st.fuel_l.toFixed(1)} L` : '—';
+        return st?.fuel_l != null ? `${p.value} % · ${st.fuel_l.toFixed(1)} L` : `${p.value} %`;
+      },
+      tooltipValueGetter: (p) => (p.data?.st?.fuel_at ? `Read ${dateTime(p.data.st.fuel_at)} (${ago(p.data.st.fuel_at)})` : undefined) },
     { colId: 'ignition', headerName: 'Ignition', hide: true, valueGetter: (p) => (p.data?.st?.ignition == null ? '—' : p.data.st.ignition ? 'On' : 'Off'), width: 100 },
     { colId: 'driver', headerName: 'Driver', valueGetter: (p) => p.data && (detail(p.data, 'driver') || '—'), width: 140 },
     { colId: 'group', headerName: 'Vehicle group', hide: true, field: 'category_name', valueFormatter: (p) => p.value || '—', width: 150 },

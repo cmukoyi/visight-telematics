@@ -69,7 +69,10 @@ IO_ELEMENTS: dict[int, tuple] = {
     241: ("gsm_operator", "Active GSM operator", None, None, None),
     243: ("green_driving_duration", "Green driving event duration", "ms", None, None),
     246: ("towing", "Towing", None, None, {0: "Steady", 1: "Towing"}),
-    247: ("crash", "Crash detection", None, None, None),
+    247: ("crash", "Crash detection", None, None,
+          {1: "Crash detected", 2: "Crash trace (limited, not calibrated)", 3: "Crash trace (limited, calibrated)",
+           4: "Crash trace (full, not calibrated)", 5: "Crash trace (full, calibrated)",
+           6: "Crash detected (not calibrated)"}),
     248: ("immobilizer", "Immobilizer", None, None, None),
     249: ("jamming", "GNSS jamming", None, None, {0: "Stopped", 1: "Jamming"}),
     250: ("trip", "Trip", None, None, {0: "Stop", 1: "Start"}),
@@ -96,7 +99,7 @@ IO_ELEMENTS: dict[int, tuple] = {
     42:  ("obd_runtime", "Run time since engine start", "s", None, None),
     43:  ("obd_distance_mil_on", "Distance with MIL on", "km", None, None),
     44:  ("obd_rel_fuel_rail_pressure", "Relative fuel rail pressure", "kPa", 0.1, None),
-    45:  ("obd_direct_fuel_rail_pressure", "Direct fuel rail pressure", "kPa", None, None),
+    45:  ("obd_direct_fuel_rail_pressure", "Direct fuel rail pressure", "kPa", 10, None),
     46:  ("obd_commanded_egr", "Commanded EGR", "%", None, None),
     47:  ("obd_egr_error", "EGR error", "%", None, None),
     48:  ("obd_fuel_level", "Fuel level", "%", None, None),
@@ -107,13 +110,16 @@ IO_ELEMENTS: dict[int, tuple] = {
     53:  ("obd_ambient_temp", "Ambient air temperature", "°C", None, None),
     54:  ("obd_time_mil_on", "Time run with MIL on", "min", None, None),
     55:  ("obd_time_since_clear", "Time since codes cleared", "min", None, None),
-    56:  ("obd_abs_fuel_rail_pressure", "Absolute fuel rail pressure", "kPa", None, None),
+    56:  ("obd_abs_fuel_rail_pressure", "Absolute fuel rail pressure", "kPa", 10, None),
     57:  ("obd_hybrid_battery_life", "Hybrid battery pack life", "%", None, None),
     58:  ("obd_oil_temp", "Engine oil temperature", "°C", None, None),
     59:  ("obd_injection_timing", "Fuel injection timing", "°", 0.01, None),
     60:  ("obd_fuel_rate", "Fuel rate (OBD)", "l/h", 0.01, None),
     256: ("vin", "VIN", None, None, None),
     281: ("obd_fault_codes", "OBD fault codes", None, None, None),
+    257: ("crash_trace", "Crash trace data", None, None, None),
+    317: ("crash_counter", "Crash event counter", None, None, None),
+    541: ("obd_commanded_equivalence", "Commanded equivalence ratio", None, 0.01, None),
     389: ("obd_oem_total_mileage", "OBD OEM total mileage", "km", None, None),
     390: ("obd_oem_fuel_level", "OBD OEM fuel level", "l", 0.1, None),
 }
@@ -126,13 +132,15 @@ IO_ODOMETER = 16
 IO_TRIP_ODOMETER = 199
 IO_IGNITION = 239
 IO_MOVEMENT = 240
+CRASH_DETECTED = (1, 6)       # IO 247 values for the crash itself (6: device not calibrated)
 IO_OBD_FUEL_LEVEL = 48        # %
 IO_OBD_OEM_FUEL_LEVEL = 390   # l ×0.1
 
 # Variable-length IOs (Codec 8 Extended) arrive as hex; these hold ASCII text.
 _ASCII_IDS = {256, 281}
-# 1-byte signed temperatures (-40…127 °C) that the decoder reads as unsigned.
-_SIGNED8_IDS = {32, 39, 53}
+# OBD values Teltonika sends as signed numbers, by their size in bytes; the decoder reads
+# every IO as unsigned (coolant -6 °C arrives as 250).
+_SIGNED = {32: 1, 33: 1, 38: 1, 39: 1, 47: 1, 53: 1, 59: 2}
 
 
 def _ascii(raw):
@@ -165,8 +173,9 @@ def describe_io(io: dict) -> list[dict]:
             out.append({"id": io_id, "key": f"io_{io_id}", "name": f"IO {io_id}", "value": raw, "display": str(raw)})
             continue
         key, name, unit, scale, labels = meta
-        if io_id in _SIGNED8_IDS and isinstance(raw, int) and 127 < raw < 256:
-            raw = raw - 256
+        size = _SIGNED.get(io_id)
+        if size and isinstance(raw, int) and 1 << (8 * size - 1) <= raw < 1 << (8 * size):
+            raw -= 1 << (8 * size)
         if io_id in _ASCII_IDS and _ascii(raw) is not None:
             display = _ascii(raw)
         elif labels and isinstance(raw, int) and raw in labels:
@@ -232,7 +241,7 @@ EVENT_SOURCES: dict[str, str] = {
     "harsh_cornering": "Event IO 253 (Green driving type) = 3, IO 254 = g ×100",
     # Some firmware sends the green driving record with event IO 243 (duration)
     # or 254 (value) instead; the type in IO 253 still says which one it is.
-    "crash": "Event IO 247 (Crash detection) > 0",
+    "crash": "Event IO 247 (Crash detection) = 1 or 6; trace records (2–5) are not events",
     "towing": "Event IO 246 (Towing) = 1",
     "power_cut": "Event IO 252 (Unplug) = 1",
     "power_restored": "Event IO 252 (Unplug) = 0",
@@ -291,7 +300,9 @@ def classify(event_io_id: int, io: dict) -> Optional[str]:
     if event_io_id == 255:
         return "overspeed"
     if event_io_id == 247:
-        return "crash" if value else None
+        # 1 / 6 = the crash itself; 2–5 = crash trace records sent around it (accelerometer
+        # samples in IO 257, the crash's number in IO 317), not more crashes.
+        return "crash" if value in CRASH_DETECTED else None
     if event_io_id == 246:
         return "towing" if value == 1 else None
     if 155 <= event_io_id <= 175:
