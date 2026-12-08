@@ -79,6 +79,43 @@ IO_ELEMENTS: dict[int, tuple] = {
           {1: "Harsh acceleration", 2: "Harsh braking", 3: "Harsh cornering"}),
     254: ("green_driving_value", "Green driving value", "g", 0.01, None),
     255: ("over_speeding", "Over speeding", "km/h", None, None),
+    # OBD II (FMB/FMC OBD devices, e.g. FMB003/FMC003): read from the car's OBD port,
+    # so only sent while the engine is running.
+    30:  ("obd_dtc_count", "OBD fault codes (count)", None, None, None),
+    31:  ("obd_engine_load", "Engine load", "%", None, None),
+    32:  ("obd_coolant_temp", "Coolant temperature", "°C", None, None),
+    33:  ("obd_short_fuel_trim", "Short-term fuel trim", "%", None, None),
+    34:  ("obd_fuel_pressure", "Fuel pressure", "kPa", None, None),
+    35:  ("obd_intake_map", "Intake manifold pressure", "kPa", None, None),
+    36:  ("obd_rpm", "Engine RPM", "rpm", None, None),
+    37:  ("obd_speed", "OBD vehicle speed", "km/h", None, None),
+    38:  ("obd_timing_advance", "Timing advance", "°", None, None),
+    39:  ("obd_intake_air_temp", "Intake air temperature", "°C", None, None),
+    40:  ("obd_maf", "Mass air flow", "g/s", 0.01, None),
+    41:  ("obd_throttle", "Throttle position", "%", None, None),
+    42:  ("obd_runtime", "Run time since engine start", "s", None, None),
+    43:  ("obd_distance_mil_on", "Distance with MIL on", "km", None, None),
+    44:  ("obd_rel_fuel_rail_pressure", "Relative fuel rail pressure", "kPa", 0.1, None),
+    45:  ("obd_direct_fuel_rail_pressure", "Direct fuel rail pressure", "kPa", None, None),
+    46:  ("obd_commanded_egr", "Commanded EGR", "%", None, None),
+    47:  ("obd_egr_error", "EGR error", "%", None, None),
+    48:  ("obd_fuel_level", "Fuel level", "%", None, None),
+    49:  ("obd_distance_since_clear", "Distance since codes cleared", "km", None, None),
+    50:  ("obd_barometric_pressure", "Barometric pressure", "kPa", None, None),
+    51:  ("obd_module_voltage", "Control module voltage", "V", 0.001, None),
+    52:  ("obd_absolute_load", "Absolute load", "%", None, None),
+    53:  ("obd_ambient_temp", "Ambient air temperature", "°C", None, None),
+    54:  ("obd_time_mil_on", "Time run with MIL on", "min", None, None),
+    55:  ("obd_time_since_clear", "Time since codes cleared", "min", None, None),
+    56:  ("obd_abs_fuel_rail_pressure", "Absolute fuel rail pressure", "kPa", None, None),
+    57:  ("obd_hybrid_battery_life", "Hybrid battery pack life", "%", None, None),
+    58:  ("obd_oil_temp", "Engine oil temperature", "°C", None, None),
+    59:  ("obd_injection_timing", "Fuel injection timing", "°", 0.01, None),
+    60:  ("obd_fuel_rate", "Fuel rate (OBD)", "l/h", 0.01, None),
+    256: ("vin", "VIN", None, None, None),
+    281: ("obd_fault_codes", "OBD fault codes", None, None, None),
+    389: ("obd_oem_total_mileage", "OBD OEM total mileage", "km", None, None),
+    390: ("obd_oem_fuel_level", "OBD OEM fuel level", "l", 0.1, None),
 }
 for _zone in range(1, 21):  # 155–174: geofence zones 1–20
     IO_ELEMENTS[154 + _zone] = (f"geofence_zone_{_zone}", f"Geofence zone {_zone}", None, None,
@@ -89,6 +126,23 @@ IO_ODOMETER = 16
 IO_TRIP_ODOMETER = 199
 IO_IGNITION = 239
 IO_MOVEMENT = 240
+IO_OBD_FUEL_LEVEL = 48        # %
+IO_OBD_OEM_FUEL_LEVEL = 390   # l ×0.1
+
+# Variable-length IOs (Codec 8 Extended) arrive as hex; these hold ASCII text.
+_ASCII_IDS = {256, 281}
+# 1-byte signed temperatures (-40…127 °C) that the decoder reads as unsigned.
+_SIGNED8_IDS = {32, 39, 53}
+
+
+def _ascii(raw):
+    if not isinstance(raw, str):
+        return None
+    try:
+        text = bytes.fromhex(raw).decode("ascii").strip("\x00 ")
+    except ValueError:
+        return None
+    return text if text.isprintable() else None
 
 
 def io_value(io: dict, io_id: int):
@@ -111,7 +165,11 @@ def describe_io(io: dict) -> list[dict]:
             out.append({"id": io_id, "key": f"io_{io_id}", "name": f"IO {io_id}", "value": raw, "display": str(raw)})
             continue
         key, name, unit, scale, labels = meta
-        if labels and isinstance(raw, int) and raw in labels:
+        if io_id in _SIGNED8_IDS and isinstance(raw, int) and 127 < raw < 256:
+            raw = raw - 256
+        if io_id in _ASCII_IDS and _ascii(raw) is not None:
+            display = _ascii(raw)
+        elif labels and isinstance(raw, int) and raw in labels:
             display = labels[raw]
         elif scale and isinstance(raw, (int, float)):
             value = raw * scale

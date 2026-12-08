@@ -110,6 +110,24 @@ export interface DeviceEvent extends TripEvent {
   odometer_km: number | null;
 }
 
+/** A record carrying OBD fuel level (IO 48 %, IO 390 litres). */
+export interface FuelReading {
+  id: number;
+  imei: string;
+  device_name: string;
+  recorded_at: string;
+  fuel_pct: number | null;
+  fuel_l: number | null;
+  code: string | null;
+  label: string;
+  latitude: number | null;
+  longitude: number | null;
+  speed: number | null;
+  ignition: boolean | null;
+  odometer_km: number | null;
+  trip_id: string | null;
+}
+
 export interface EventTypes {
   categories: { key: string; label: string }[];
   events: { code: string; label: string; category: string; kind: string }[];

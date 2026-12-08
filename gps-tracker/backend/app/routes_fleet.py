@@ -15,7 +15,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dataprofiler.dictionary import CATEGORIES, EVENTS, describe_io, event_label
+from app.dataprofiler.dictionary import (CATEGORIES, EVENTS, IO_IGNITION, IO_OBD_FUEL_LEVEL, IO_OBD_OEM_FUEL_LEVEL, IO_ODOMETER,
+                                         describe_io, event_label, io_value)
 from app.models import PortalAlert
 from app.models_dataprofiler import DeviceEvent, ReportSchedule, Trip
 from app.models import UserGroup
@@ -134,6 +135,60 @@ def list_events(request: Request, db: Session = Depends(get_db),
         } for e in rows],
         "next_before_id": rows[-1].id if len(rows) == limit else None,
     }
+
+
+@router.get("/fuel-levels")
+def fuel_levels(request: Request, db: Session = Depends(get_db),
+                imei: Optional[str] = None, date_from: Optional[datetime] = None,
+                date_to: Optional[datetime] = None, limit: int = Query(5000, ge=1, le=20000)):
+    """Fuel level readings from OBD devices, newest first.
+
+    Every record that carries OBD fuel level (IO 48, %) or the OEM fuel
+    level (IO 390, litres), whatever its event: OBD values come in the
+    device's ordinary records while the engine runs, not as events of their own.
+    """
+    from sqlalchemy import or_
+    me = get_portal_user_from_request(request, db)
+    access = access_service.for_user(me, db)
+    access.require("history.view")
+    pct, litres = DeviceEvent.io[str(IO_OBD_FUEL_LEVEL)].as_string(), DeviceEvent.io[str(IO_OBD_OEM_FUEL_LEVEL)].as_string()
+    q = db.query(DeviceEvent).filter(DeviceEvent.usergroup_id == me.usergroup_id, or_(pct.isnot(None), litres.isnot(None)))
+    visible = access.visible_imeis(db)
+    if visible is not None:
+        q = q.filter(DeviceEvent.imei.in_(list(visible)))
+    if imei:
+        q = q.filter(DeviceEvent.imei == imei.strip())
+    if date_from:
+        q = q.filter(DeviceEvent.recorded_at >= date_from)
+    if date_to:
+        q = q.filter(DeviceEvent.recorded_at < date_to)
+    rows = q.order_by(DeviceEvent.recorded_at.desc(), DeviceEvent.id.desc()).limit(limit).all()
+    names = reports_service.group_devices(db, me.usergroup_id)
+    from app.routes_catalog import event_labels
+    custom = event_labels(db, me.usergroup_id)
+
+    def num(io, io_id):
+        v = io_value(io, io_id)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    out = []
+    for e in rows:
+        io = e.io or {}
+        oem = num(io, IO_OBD_OEM_FUEL_LEVEL)
+        ign = io_value(io, IO_IGNITION)
+        odo = num(io, IO_ODOMETER)
+        out.append({
+            "id": e.id, "imei": e.imei, "device_name": names.get(e.imei, e.imei),
+            "recorded_at": e.recorded_at,
+            "fuel_pct": num(io, IO_OBD_FUEL_LEVEL),
+            "fuel_l": round(oem * 0.1, 1) if oem is not None else None,
+            "code": e.event_type, "label": custom.get(e.event_type) or event_label(e.event_type, e.event_io_id),
+            "latitude": e.latitude, "longitude": e.longitude, "speed": e.speed,
+            "ignition": None if ign is None else bool(ign),
+            "odometer_km": round(odo / 1000, 1) if odo is not None else None,
+            "trip_id": str(e.trip_id) if e.trip_id else None,
+        })
+    return {"rows": out}
 
 
 # ---------------------------------------------------------------------------

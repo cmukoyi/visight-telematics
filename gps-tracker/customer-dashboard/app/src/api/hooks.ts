@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, qs } from './client';
 import { getSession, saveAccess } from '../auth/session';
 import type {
-  Alert, Branding, Category, DataExchangeStatus, DeviceEvent, EventTypes, GroupTheme, Kpis, LivePosition, Me,
+  Alert, Branding, Category, FuelReading, DataExchangeStatus, DeviceEvent, EventTypes, GroupTheme, Kpis, LivePosition, Me,
   NotificationRule, Permission, Place, PortalUserRow, ReportDef, ReportSchedule, Role, RulesMeta, SecurityGroup, Trip,
   TripDetail, Vehicle, VehicleStatus, Driver, TimeProfile, PlaceGroup, EventTypeRow, EventTypeGroup, AuditRow, AnalyticsCatalog, AnalyticsPageDef, AnalyticsExpression, AnalyticsResult, Visual, GeofenceRow, NotificationPrefs, FleetStatusRow,
 } from './types';
@@ -46,6 +46,15 @@ export const useEvents = (range: Range, imei: string | null, codes: string[], en
     queryKey: ['events', iso(range.from), iso(range.to), imei, codes.join(',')],
     queryFn: () => api<{ rows: DeviceEvent[] }>(`/api/portal/events${qs({
       date_from: iso(range.from), date_to: iso(range.to), imei, codes: codes.join(','), limit: 5000,
+    })}`).then((r) => r.rows),
+  });
+
+export const useFuelLevels = (range: Range, imei: string | null, enabled = true) =>
+  useQuery({
+    enabled,
+    queryKey: ['fuel-levels', iso(range.from), iso(range.to), imei],
+    queryFn: () => api<{ rows: FuelReading[] }>(`/api/portal/fuel-levels${qs({
+      date_from: iso(range.from), date_to: iso(range.to), imei, limit: 5000,
     })}`).then((r) => r.rows),
   });
 

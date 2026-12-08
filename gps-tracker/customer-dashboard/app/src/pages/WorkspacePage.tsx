@@ -6,15 +6,16 @@ import {
 import { notifications } from '@mantine/notifications';
 import {
   IconAlertTriangle, IconCar, IconEraser, IconEye, IconEyeOff, IconMapPin, IconMaximize, IconMinimize, IconRoute,
-  IconInfoCircle, IconMapPinPlus, IconPencil, IconSearch, IconTimeline,
+  IconGasStation, IconInfoCircle, IconMapPinPlus, IconPencil, IconSearch, IconTimeline,
 } from '@tabler/icons-react';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import { useNavigate } from 'react-router-dom';
 import { useLocalStorage } from '@mantine/hooks';
-import { fetchTrip, useCan, useCategories, useFleetStatus, useEvents, useEventTypes, useLive, usePlaces, useTrips, useVehicles, type Range } from '../api/hooks';
-import { detail, type DeviceEvent, type FleetStatusRow, type Trip, type TripDetail, type Vehicle } from '../api/types';
+import { fetchTrip, useCan, useCategories, useFleetStatus, useEvents, useFuelLevels, useEventTypes, useLive, usePlaces, useTrips, useVehicles, type Range } from '../api/hooks';
+import { detail, type DeviceEvent, type FleetStatusRow, type FuelReading, type Trip, type TripDetail, type Vehicle } from '../api/types';
 import { DataGrid } from '../components/DataGrid';
 import { VehiclePanel } from '../components/VehiclePanel';
+import { FuelChart } from '../components/FuelChart';
 import { FleetMap, type FleetMapHandle, type MapAction, type MapPoint, type MapTarget, type MapRoute, type MapVehicle } from '../components/FleetMap';
 import { PlaceEditor, clickDraft, draftExtent, draftLayers, newDraft, type PlaceDraft } from '../components/PlaceEditor';
 import { RangePicker, defaultRange } from '../components/RangePicker';
@@ -25,7 +26,7 @@ import { ALL_VEHICLES, inGroup, toMapVehicle } from './vehicles';
 import { msg, useT, type Msg } from '../i18n';
 import classes from './WorkspacePage.module.css';
 
-type Panel = 'vehicles' | 'trips' | 'events' | 'places';
+type Panel = 'vehicles' | 'trips' | 'events' | 'fuel' | 'places';
 
 // Categorical colours for plotted trips (assigned in order, never cycled per redraw)
 const TRIP_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#db2777', '#0891b2', '#ca8a04', '#4f46e5'];
@@ -37,10 +38,14 @@ const EVENT_COLORS: Record<string, string> = {
 const eventColor = (code: string | null, kind: string) =>
   (code && EVENT_COLORS[code]) || (kind === 'alert' ? '#ef4444' : kind === 'position' ? '#64748b' : '#0ea5e9');
 
+const fuelText = (f: FuelReading) =>
+  [f.fuel_pct != null ? `${f.fuel_pct} %` : null, f.fuel_l != null ? `${f.fuel_l.toFixed(1)} L` : null].filter(Boolean).join(' · ');
+
 const RIBBON: { key: Panel; label: Msg; icon: typeof IconCar; permission: string }[] = [
   { key: 'vehicles', label: msg('app.workspace.vehicles', 'Vehicles'), icon: IconCar, permission: 'map.view' },
   { key: 'trips', label: msg('app.workspace.trips', 'Trips'), icon: IconRoute, permission: 'history.view' },
   { key: 'events', label: msg('app.workspace.events', 'Events'), icon: IconTimeline, permission: 'events.view' },
+  { key: 'fuel', label: msg('app.workspace.fuel', 'Fuel level'), icon: IconGasStation, permission: 'history.view' },
   { key: 'places', label: msg('app.workspace.places', 'Places'), icon: IconMapPin, permission: 'places.view' },
 ];
 
@@ -77,6 +82,7 @@ export function WorkspacePage() {
   const [plottedTrips, setPlottedTrips] = useState<Map<string, TripDetail & { color: string }>>(new Map());
   const [plottedEvents, setPlottedEvents] = useState<Map<number, DeviceEvent>>(new Map());
   const [plottedPlaces, setPlottedPlaces] = useState<Set<string>>(new Set());
+  const [plottedFuel, setPlottedFuel] = useState<Map<number, FuelReading>>(new Map());
   const colorIndex = useRef(0);
 
   const { data: vehicles = [] } = useVehicles();
@@ -85,6 +91,7 @@ export function WorkspacePage() {
   const { data: eventTypes } = useEventTypes();
   const trips = useTrips(range, focus, canHistory);
   const events = useEvents(range, focus, eventCodes, canHistory);
+  const fuel = useFuelLevels(range, focus, canHistory && panel === 'fuel');
 
   const listed = useMemo(() => vehicles.filter((v) => inGroup(v, group) && (!search ||
     [vehicleName(v), v.imei, detail(v, 'registration'), detail(v, 'driver')].join(' ').toLowerCase().includes(search.toLowerCase()))),
@@ -127,8 +134,13 @@ export function WorkspacePage() {
         shape: e.kind === 'alert' ? 'warning' : 'dot', label: `${e.label} — ${e.device_name}`,
         detail: `${dateTime(e.recorded_at)} · ${e.speed ?? 0} km/h\n${e.io.filter((x) => ['Ignition', 'External voltage', 'Over speeding', 'Green driving value'].includes(x.name)).map((x) => `${x.name}: ${x.display}`).join('\n')}` });
     }
+    for (const f of plottedFuel.values()) {
+      if (f.latitude == null || f.longitude == null) continue;
+      out.push({ id: `fu-${f.id}`, lat: f.latitude, lng: f.longitude, color: '#0891b2', shape: 'dot',
+        label: `Fuel ${fuelText(f)} — ${f.device_name}`, detail: `${dateTime(f.recorded_at)} · ${f.speed ?? 0} km/h` });
+    }
     return out;
-  }, [plottedTrips, plottedEvents]);
+  }, [plottedTrips, plottedEvents, plottedFuel]);
   // Place being drawn from a plotted vehicle or event (Create place here)
   const [placeDraft, setPlaceDraft] = useState<PlaceDraft | null>(null);
   const draft = draftLayers(placeDraft);
@@ -183,13 +195,14 @@ export function WorkspacePage() {
   };
   // What was plotted last: the map zooms to it, not to everything plotted (else a new trip is lost among the others).
   // Unplotting leaves it null, so the map shows everything still plotted.
-  const focusNext = useRef<{ kind: 'trip' | 'event' | 'vehicle' | 'place'; id: string } | null>(null);
+  const focusNext = useRef<{ kind: 'trip' | 'event' | 'fuel' | 'vehicle' | 'place'; id: string } | null>(null);
   const focusPoints = (f: NonNullable<typeof focusNext.current>): [number, number][] => {
     if (f.kind === 'trip') {
       return [...(routes.find((r) => r.id === f.id)?.coords ?? []),
         ...points.filter((p) => p.id.startsWith(`te-${f.id}-`)).map((p) => [p.lat, p.lng] as [number, number])];
     }
     if (f.kind === 'event') return points.filter((p) => p.id === `ev-${f.id}`).map((p) => [p.lat, p.lng]);
+    if (f.kind === 'fuel') return points.filter((p) => p.id === `fu-${f.id}`).map((p) => [p.lat, p.lng]);
     if (f.kind === 'vehicle') return mapVehicles.filter((v) => v.id === f.id).map((v) => [v.lat, v.lng]);
     const place = mapPlaces.find((p) => p.id === f.id);
     if (!place) return [];
@@ -203,7 +216,7 @@ export function WorkspacePage() {
     if (followImei) return;
     const pts = f ? focusPoints(f) : [];
     if (pts.length) mapRef.current?.fit(pts); else fitAll();
-  }, [plottedTrips.size, plottedEvents.size, plottedVehicles.size, plottedPlaces.size]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plottedTrips.size, plottedEvents.size, plottedVehicles.size, plottedPlaces.size, plottedFuel.size]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (followImei && livePos) mapRef.current?.panTo(livePos.latitude, livePos.longitude);
   }, [followImei, livePos?.latitude, livePos?.longitude]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -235,8 +248,12 @@ export function WorkspacePage() {
     focusNext.current = plottedPlaces.has(id) ? null : { kind: 'place', id };
     setPlottedPlaces((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   };
-  const clearMap = () => { setPlottedVehicles(new Set()); setPlottedTrips(new Map()); setPlottedEvents(new Map()); setPlottedPlaces(new Set()); };
-  const plotted = plottedVehicles.size + plottedTrips.size + plottedEvents.size + plottedPlaces.size;
+  const toggleFuel = (f: FuelReading) => {
+    if (!plottedFuel.has(f.id) && f.latitude != null && f.longitude != null) focusNext.current = { kind: 'fuel', id: String(f.id) };
+    setPlottedFuel((m) => { const n = new Map(m); n.has(f.id) ? n.delete(f.id) : n.set(f.id, f); return n; });
+  };
+  const clearMap = () => { setPlottedVehicles(new Set()); setPlottedTrips(new Map()); setPlottedEvents(new Map()); setPlottedPlaces(new Set()); setPlottedFuel(new Map()); };
+  const plotted = plottedVehicles.size + plottedTrips.size + plottedEvents.size + plottedPlaces.size + plottedFuel.size;
 
   // ── grids ──
   const PlotCell = (on: boolean, onClick: () => void, label: string) => (
@@ -298,6 +315,28 @@ export function WorkspacePage() {
           </ActionIcon>
         </Tooltip>) }] : []),
   ];
+
+  const fuelCols: ColDef<FuelReading>[] = [
+    { colId: 'plot', headerName: '', width: 54, minWidth: 54, sortable: false, filter: false, pinned: 'left', lockPosition: 'left',
+      cellRenderer: (p: ICellRendererParams<FuelReading>) => p.data && p.data.latitude != null && PlotCell(plottedFuel.has(p.data.id), () => toggleFuel(p.data!), 'reading') },
+    { colId: 'vehicle', headerName: 'Vehicle', field: 'device_name', flex: 1, minWidth: 130 },
+    { colId: 'time', headerName: 'Time', field: 'recorded_at', valueFormatter: (p) => dateTime(p.value), sort: 'desc', width: 165 },
+    { colId: 'fuel_pct', headerName: 'Fuel level', field: 'fuel_pct', width: 110, type: 'numericColumn',
+      headerTooltip: 'OBD fuel level (IO 48), % of the tank',
+      valueFormatter: (p) => (p.value == null ? '—' : `${p.value} %`) },
+    { colId: 'fuel_l', headerName: 'Fuel (OEM)', field: 'fuel_l', width: 110, type: 'numericColumn', hide: true,
+      headerTooltip: 'OBD OEM fuel level (IO 390), litres — only some vehicles report it',
+      valueFormatter: (p) => (p.value == null ? '—' : `${p.value.toFixed(1)} L`) },
+    { colId: 'record', headerName: 'Record', field: 'label', width: 150 },
+    { colId: 'ignition', headerName: 'Ignition', field: 'ignition', width: 95, valueFormatter: (p) => (p.value == null ? '—' : p.value ? 'On' : 'Off') },
+    { colId: 'speed', headerName: 'Speed', field: 'speed', width: 95, valueFormatter: (p) => `${p.value ?? 0} km/h`, type: 'numericColumn' },
+    { colId: 'odometer', headerName: 'Odometer', field: 'odometer_km', width: 110, hide: true, type: 'numericColumn',
+      valueFormatter: (p) => (p.value != null ? `${p.value} km` : '—') },
+    { colId: 'position', headerName: 'Position', width: 170,
+      valueGetter: (p) => (p.data?.latitude != null ? `${p.data.latitude.toFixed(5)}, ${p.data.longitude!.toFixed(5)}` : 'No fix') },
+  ];
+  const fuelRows = fuel.data ?? [];
+  const showFuelLitres = fuelRows.some((r) => r.fuel_l != null);
 
   // Vehicle grid: actions, then the columns of the Vehicles view (more via the gear)
   type Row = Vehicle & { st?: FleetStatusRow };
@@ -404,7 +443,7 @@ export function WorkspacePage() {
                                  ...categories.map((c) => ({ value: c.name, label: `${c.name} (${groupCounts.get(c.name) ?? 0})` }))]} />
                   <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>{listed.length} shown</Text>
                 </>}
-                {(panel === 'trips' || panel === 'events') && (
+                {(panel === 'trips' || panel === 'events' || panel === 'fuel') && (
                   <Select size="xs" w={220} value={focus ?? ''} onChange={(v) => setFocus(v || null)} searchable allowDeselect={false}
                           aria-label="Vehicle" leftSection={<IconCar size={14} />} data={vehicleOptions} />
                 )}
@@ -415,7 +454,7 @@ export function WorkspacePage() {
                     Plot {listed.length === vehicles.length ? 'all' : `${listed.length} listed`}</Button>
                   <Button size="xs" variant="subtle" color="gray" onClick={() => setPlottedVehicles(new Set())} disabled={!plottedVehicles.size}>Unplot</Button>
                 </>}
-                {(panel === 'trips' || panel === 'events') && <RangePicker value={range} onChange={setRange} />}
+                {(panel === 'trips' || panel === 'events' || panel === 'fuel') && <RangePicker value={range} onChange={setRange} />}
                 {panel === 'events' && (
                   <MultiSelect size="xs" placeholder={eventCodes.length ? '' : 'All event types'} w={240} clearable searchable maxValues={12}
                                value={eventCodes} onChange={setEventCodes} aria-label="Event types"
@@ -442,6 +481,18 @@ export function WorkspacePage() {
             {panel === 'events' && (
               <DataGrid rowData={events.data ?? []} columnDefs={eventCols} loading={events.isFetching} stateKey="workspace-events"
                         getRowId={(p) => String(p.data.id)} onRowDoubleClicked={(e) => e.data && toggleEvent(e.data)} />
+            )}
+            {panel === 'fuel' && (
+              <div style={{ display: 'flex', gap: 12, minHeight: 0 }}>
+                <div style={{ flex: '1 1 45%', minWidth: 0, minHeight: 0 }}>
+                  {fuel.isFetching && !fuelRows.length ? <Text size="sm" c="dimmed" p="md">Loading fuel readings…</Text> : <FuelChart rows={fuelRows} />}
+                </div>
+                <div style={{ flex: '1 1 55%', minWidth: 0, minHeight: 0 }}>
+                  <DataGrid rowData={fuelRows} columnDefs={showFuelLitres ? fuelCols.map((c) => (c.colId === 'fuel_l' ? { ...c, hide: false } : c)) : fuelCols}
+                            loading={fuel.isFetching} stateKey="workspace-fuel" tooltipShowDelay={400}
+                            getRowId={(p) => String(p.data.id)} onRowDoubleClicked={(e) => e.data && e.data.latitude != null && toggleFuel(e.data)} />
+                </div>
+              </div>
             )}
             {panel === 'places' && (
               <ScrollArea h="100%">
