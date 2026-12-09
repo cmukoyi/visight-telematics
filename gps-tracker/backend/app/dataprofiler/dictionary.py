@@ -67,7 +67,7 @@ IO_ELEMENTS: dict[int, tuple] = {
     238: ("user_id", "User ID", None, None, None),
     239: ("ignition", "Ignition", None, None, _ON_OFF),
     240: ("movement", "Movement", None, None, _ON_OFF),
-    241: ("gsm_operator", "Active GSM operator", None, None, None),
+    241: ("gsm_operator", "Active GSM operator", None, None, None),   # labels: SA_OPERATORS below
     243: ("green_driving_duration", "Green driving event duration", "ms", None, None),
     246: ("towing", "Towing", None, None, {0: "Steady", 1: "Towing"}),
     247: ("crash", "Crash detection", None, None,
@@ -128,6 +128,12 @@ for _zone in range(1, 21):  # 155–174: geofence zones 1–20
     IO_ELEMENTS[154 + _zone] = (f"geofence_zone_{_zone}", f"Geofence zone {_zone}", None, None,
                                 {0: "Exited", 1: "Entered"})
 IO_ELEMENTS[175] = ("auto_geofence", "Auto geofence", None, None, {0: "Exited", 1: "Entered"})
+
+# South African mobile networks by MCC+MNC (IO 241, e.g. 65501). Other codes (roaming) show as the number.
+SA_OPERATORS = {65501: "Vodacom", 65502: "Telkom", 65503: "Telkom", 65505: "Telkom",
+                65507: "Cell C", 65508: "Cell C", 65509: "Cell C",
+                65510: "MTN", 65511: "MTN", 65512: "MTN", 65518: "MTN", 65519: "Rain"}
+IO_ELEMENTS[241] = IO_ELEMENTS[241][:4] + (SA_OPERATORS,)
 
 IO_ODOMETER = 16
 IO_TRIP_ODOMETER = 199
