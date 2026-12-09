@@ -97,13 +97,18 @@ def process(db: Session, imei: str, usergroup_id, rows: list) -> int:
         if matching:
             label = labels.get(code) or (EVENTS[code][0] if code in EVENTS else code)
             faults = ""
+            if code == "vehicle_battery_low" and row.get("battery_v") is not None:
+                label = f"{label}: {row['battery_v']:.2f} V (below {row['battery_limit_v']:g} V)"
             if code == "engine_fault":
                 from app.services.maintenance_service import describe_faults
                 faults = describe_faults(io_value(row.get("io") or {}, IO_FAULT_CODES))
                 if faults:
                     label = f"{label}: {faults}"
             raised += alert(row, matching, f"event_{code}", label, f"reported {label}",
-                            {"event_code": code, "event_label": label, **({"fault_codes": faults} if faults else {})})
+                            {"event_code": code, "event_label": label, **({"fault_codes": faults} if faults else {}),
+                             **({"battery_v": row["battery_v"]} if row.get("battery_v") is not None else {})})
+        if row.get("derived"):
+            continue   # a copy of a record already in this batch: its IO was checked there
         # Conditions on any IO: one alert per rule and record, naming the conditions that fired
         io = row.get("io") or {}
         for rule in rules:

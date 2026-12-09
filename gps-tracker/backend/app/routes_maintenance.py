@@ -116,6 +116,25 @@ class NameIn(BaseModel):
         return _name(v, limit=120)
 
 
+class LookupIn(NameIn):
+    # Vehicle types only: low vehicle battery alert voltage (empty = off)
+    low_battery_v: Optional[float] = None
+
+    @field_validator("low_battery_v")
+    @classmethod
+    def _v(cls, v):
+        if v is not None and not 5 <= v <= 40:
+            raise ValueError("Enter a voltage between 5 and 40 V (e.g. 11.8 for a 12 V battery)")
+        return None if v is None else round(v, 2)
+
+
+def _lookup_out(r: MaintenanceLookup, used: int) -> dict:
+    out = {"id": str(r.id), "name": r.name, "used": used}
+    if r.kind == "vehicle_type":
+        out["low_battery_v"] = r.low_battery_v
+    return out
+
+
 def _kind(kind: str) -> str:
     if kind not in LOOKUP_KINDS:
         raise HTTPException(status_code=404, detail="Unknown list")
@@ -128,7 +147,7 @@ def list_lookups(kind: str, request: Request, db: Session = Depends(get_db)):
     rows = db.query(MaintenanceLookup).filter(MaintenanceLookup.usergroup_id == me.usergroup_id,
                                               MaintenanceLookup.kind == _kind(kind)).order_by(func.lower(MaintenanceLookup.name)).all()
     used = _lookup_use(db, me, kind)
-    return [{"id": str(r.id), "name": r.name, "used": used.get(str(r.id), 0)} for r in rows]
+    return [_lookup_out(r, used.get(str(r.id), 0)) for r in rows]
 
 
 def _lookup_use(db: Session, me: PortalUser, kind: str) -> dict:
@@ -154,26 +173,29 @@ def _lookup_use(db: Session, me: PortalUser, kind: str) -> dict:
 
 
 @router.post("/lookups/{kind}", status_code=201)
-def create_lookup(kind: str, data: NameIn, request: Request, db: Session = Depends(get_db)):
+def create_lookup(kind: str, data: LookupIn, request: Request, db: Session = Depends(get_db)):
     # Cost centres can be added inline while recording a cost
     me, _ = _me(request, db, CONFIGURE, *( [MANAGE] if kind == "cost_centre" else []))
     _unique(db, MaintenanceLookup, me, data.name, kind=_kind(kind))
-    row = MaintenanceLookup(usergroup_id=me.usergroup_id, kind=kind, name=data.name)
+    row = MaintenanceLookup(usergroup_id=me.usergroup_id, kind=kind, name=data.name,
+                            low_battery_v=data.low_battery_v if kind == "vehicle_type" else None)
     db.add(row)
     db.commit()
-    return {"id": str(row.id), "name": row.name, "used": 0}
+    return _lookup_out(row, 0)
 
 
 @router.put("/lookups/{kind}/{lid}")
-def update_lookup(kind: str, lid: str, data: NameIn, request: Request, db: Session = Depends(get_db)):
+def update_lookup(kind: str, lid: str, data: LookupIn, request: Request, db: Session = Depends(get_db)):
     me, _ = _me(request, db, CONFIGURE)
     row = _own(db, MaintenanceLookup, me, lid, "Entry")
     if row.kind != _kind(kind):
         raise HTTPException(status_code=404, detail="Entry not found")
     _unique(db, MaintenanceLookup, me, data.name, exclude=row.id, kind=kind)
     row.name = data.name
+    if kind == "vehicle_type":
+        row.low_battery_v = data.low_battery_v
     db.commit()
-    return {"id": str(row.id), "name": row.name}
+    return _lookup_out(row, _lookup_use(db, me, kind).get(str(row.id), 0))
 
 
 @router.delete("/lookups/{kind}/{lid}", status_code=204)

@@ -8,7 +8,10 @@ export type LookupKind = 'vehicle_type' | 'workshop_chain' | 'workshop_type' | '
 export type JobStatus = 'Overdue' | 'Due' | 'Recommended' | 'Booked' | 'In Progress' | 'Completed';
 
 export interface Named { id: string; name: string }
-export interface LookupRow extends Named { used: number }
+export interface LookupRow extends Named {
+  used: number;
+  low_battery_v?: number | null;   // vehicle types: low vehicle battery alert voltage
+}
 export interface ItemRow extends Named { types: number; is_system: boolean }
 export interface MaintenanceTypeRow extends Named {
   duration_days: number; duration_hours: number; item_ids: string[]; schedules: number;

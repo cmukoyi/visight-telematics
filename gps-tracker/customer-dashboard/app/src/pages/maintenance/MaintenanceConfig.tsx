@@ -63,7 +63,7 @@ function InlineAdd({ placeholder, onAdd }: { placeholder: string; onAdd: (name: 
 // ── Simple lists: vehicle types, workshop chains, workshop types, cost centres ──
 const LOOKUPS: Record<LookupKind, { title: string; one: string; description: string; usedBy: string; example: string }> = {
   vehicle_type: { title: 'Vehicle Types', one: 'vehicle type', usedBy: 'Vehicles', example: 'e.g. Light vehicle',
-                  description: 'Kinds of vehicle that share maintenance schedules (e.g. every light vehicle: oil change every 10 000 km). Set a vehicle’s type in Configuration → Vehicles.' },
+                  description: 'Kinds of vehicle that share maintenance schedules (e.g. every light vehicle: oil change every 10 000 km) and a low battery alert voltage. Set a vehicle’s type in Configuration → Vehicles.' },
   workshop_chain: { title: 'Workshop Chains', one: 'workshop chain', usedBy: 'Workshops', example: 'e.g. Supa Quick',
                     description: 'Brands or groups that workshops belong to.' },
   workshop_type: { title: 'Workshop Types', one: 'workshop type', usedBy: 'Workshops', example: 'e.g. Tyres',
@@ -79,11 +79,22 @@ export function LookupPage({ kind }: { kind: LookupKind }) {
   const { data: rows = [], isFetching } = useLookups(kind);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<LookupRow | 'new' | null>(null);
-  const form = useForm({ initialValues: { name: '' }, validate: { name: (v) => (v.trim() ? null : 'Enter a name') } });
-  const open = (r: LookupRow | 'new') => { form.setValues({ name: r === 'new' ? '' : r.name }); setEditing(r); };
+  const isType = kind === 'vehicle_type';
+  const form = useForm<{ name: string; low_battery_v: number | string }>({
+    initialValues: { name: '', low_battery_v: '' },
+    validate: {
+      name: (v) => (v.trim() ? null : 'Enter a name'),
+      low_battery_v: (v) => (v === '' || (Number(v) >= 5 && Number(v) <= 40) ? null : 'Enter a voltage between 5 and 40 V'),
+    },
+  });
+  const open = (r: LookupRow | 'new') => {
+    form.setValues({ name: r === 'new' ? '' : r.name, low_battery_v: r === 'new' ? '' : r.low_battery_v ?? '' });
+    setEditing(r);
+  };
   const save = (andNew: boolean) => form.onSubmit(async (v) => {
     try {
-      await mntApi.save(`lookups/${kind}`, editing === 'new' ? null : editing!.id, v);
+      const body = isType ? { name: v.name, low_battery_v: v.low_battery_v === '' ? null : Number(v.low_battery_v) } : { name: v.name };
+      await mntApi.save(`lookups/${kind}`, editing === 'new' ? null : editing!.id, body);
       refresh();
       notifications.show({ color: 'green', message: `${v.name} saved` });
       if (andNew) open('new'); else setEditing(null);
@@ -93,6 +104,8 @@ export function LookupPage({ kind }: { kind: LookupKind }) {
   const cols: ColDef<LookupRow>[] = [
     { headerName: 'Description', field: 'name', flex: 1, sort: 'asc' },
     { headerName: meta.usedBy, field: 'used', width: 140, type: 'numericColumn' },
+    ...(isType ? [{ headerName: 'Low battery alert', field: 'low_battery_v' as const, width: 160, type: 'numericColumn',
+      valueFormatter: (p: { value?: number | null }) => (p.value != null ? `below ${p.value} V` : 'Off') }] : []),
     ...(manage ? [{ headerName: '', width: 90, minWidth: 90, sortable: false, filter: false, pinned: 'right' as const,
       cellRenderer: (p: ICellRendererParams<LookupRow>) => p.data && (
         <RowActions label={meta.one} onEdit={() => open(p.data!)}
@@ -115,6 +128,18 @@ export function LookupPage({ kind }: { kind: LookupKind }) {
                    onSave={() => save(false)} onSaveAndNew={() => save(true)} sections={[
         { id: 'general', label: 'General', keywords: 'name description',
           content: <Stack maw={620}><TextInput label="Description" withAsterisk placeholder={meta.example} {...form.getInputProps('name')} data-autofocus /></Stack> },
+        ...(isType ? [{ id: 'battery', label: 'Low battery alert', keywords: 'battery voltage low alert',
+          content: (
+            <Stack maw={620}>
+              <NumberInput label="Alert when the battery is below" suffix=" V" decimalScale={2} step={0.1} min={5} max={40}
+                           placeholder="Off" allowNegative={false} {...form.getInputProps('low_battery_v')}
+                           description="Checked while the vehicle is parked (ignition off), from the voltage the tracker reports. Leave empty to turn it off. About 11.8 V suits a 12 V battery and 23.6 V a 24 V truck battery." />
+              <Text size="xs" c="dimmed">
+                Vehicles of this type then report “Low vehicle battery” once each time the battery runs down. Add the event to a notification rule
+                (Configuration → Notification Rules) to get an inbox alert or email.
+              </Text>
+            </Stack>
+          ) }] : []),
       ]} />
     </Stack>
   );

@@ -24,6 +24,7 @@ const TYPE_LABELS: Record<string, string> = {
   maintenance_due: 'Maintenance due', maintenance_overdue: 'Maintenance overdue',
   licence_expiring: 'Licence expiring', licence_expired: 'Licence expired', breakdown: 'Breakdown',
   event_engine_fault: 'Engine fault code', io_rule: 'Custom rule', event_engine_fault_cleared: 'Engine fault codes cleared',
+  event_vehicle_battery_low: 'Low vehicle battery',
 };
 const typeLabel = (t: string) => TYPE_LABELS[t] ?? t.replace(/^event_/, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 /** The server's summary line ("Jeep Compass (DH68DMZN) left Home at 32 km/h after 2h 05m there"),
@@ -37,7 +38,7 @@ function summary(a: Alert) {
   const speed = num(a.meta_data?.speed);
   return !Number.isNaN(speed) && speed > 0 && !/km\/h/.test(s) ? `${s} at ${Math.round(speed)} km/h` : s;
 }
-const SEVERE = new Set(['breakdown', 'crash', 'panic', 'towing', 'power_cut', 'maintenance_overdue', 'licence_expired', 'event_engine_fault']);
+const SEVERE = new Set(['breakdown', 'crash', 'panic', 'towing', 'power_cut', 'maintenance_overdue', 'licence_expired', 'event_engine_fault', 'event_vehicle_battery_low']);
 
 const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v !== '' ? Number(v) : NaN);
 

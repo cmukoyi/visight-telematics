@@ -32,7 +32,7 @@ from app.dataprofiler.decoder import DELIVER_EXCHANGE, exchange_queue
 from app.models import BLETag, DevicePosition
 from app.models_admin import TagPackage
 from app.models_dataprofiler import DeviceEvent
-from app.services import address_service, event_rules, geofence_engine, trip_builder
+from app.services import address_service, event_rules, geofence_engine, trip_builder, vehicle_battery
 
 logger = logging.getLogger("dataprofiler.dashboard_ingest")
 
@@ -103,7 +103,9 @@ def store_delivery(db: Session, message: dict) -> int:
             geofence_engine.check_positions(db, tag, new_fixes)
     new_rows = [r for r in rows if r["dp_event_id"] in new_ids]
     if new_rows:
-        event_rules.process(db, imei, group_id, new_rows)
+        # Events the server works out from the readings (not stored): low vehicle battery
+        derived = vehicle_battery.low_battery_rows(db, imei, new_rows) if group_id else []
+        event_rules.process(db, imei, group_id, new_rows + derived)
     return len(inserted)
 
 

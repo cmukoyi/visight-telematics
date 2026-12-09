@@ -132,6 +132,7 @@ IO_ELEMENTS[175] = ("auto_geofence", "Auto geofence", None, None, {0: "Exited", 
 IO_ODOMETER = 16
 IO_TRIP_ODOMETER = 199
 IO_IGNITION = 239
+IO_EXTERNAL_VOLTAGE = 66      # mV: the vehicle's battery
 IO_MOVEMENT = 240
 IO_DTC_COUNT = 30
 IO_FAULT_CODES = 281
@@ -241,6 +242,7 @@ EVENTS: dict[str, tuple[str, str, str]] = {
     "digital_input":      ("Digital input change",  "digital_input",      "info"),
     "engine_fault":       ("Engine fault code",     "engine_fault",       "alert"),
     "engine_fault_cleared": ("Engine fault codes cleared", "engine_fault", "info"),
+    "vehicle_battery_low": ("Low vehicle battery",  "vehicle_battery",    "alert"),
 }
 
 # What in the Teltonika record produces each event (shown in the admin Dictionary).
@@ -273,6 +275,8 @@ EVENT_SOURCES: dict[str, str] = {
     "digital_input": "Event IO 1–3 (Digital input 1–3)",
     "engine_fault": "Event IO 281 (OBD fault codes) with one or more codes, e.g. P0113",
     "engine_fault_cleared": "Event IO 281 with no codes, or event IO 30 (OBD fault code count) = 0",
+    "vehicle_battery_low": "Worked out by the server, not sent by the device: ignition off (IO 239 = 0) and external "
+                           "voltage (IO 66) falls below the low battery voltage set on the vehicle's type",
 }
 
 CATEGORIES: list[dict] = [
@@ -289,6 +293,7 @@ CATEGORIES: list[dict] = [
     {"key": "towing",             "label": "Towing detection"},
     {"key": "engine_fault",       "label": "Engine fault codes (OBD)"},
     {"key": "power_cut",          "label": "Device unplugged / power cut"},
+    {"key": "vehicle_battery",    "label": "Low vehicle battery"},
     {"key": "gnss_jamming",       "label": "GNSS jamming"},
     {"key": "geofence",           "label": "Geofence (device-side)"},
     {"key": "panic",              "label": "Alarm / panic"},

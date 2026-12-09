@@ -42,6 +42,9 @@ class MaintenanceLookup(Base):
     usergroup_id = _group()
     kind         = Column(String(20), nullable=False)        # LOOKUP_KINDS
     name         = Column(String(120), nullable=False)
+    # Vehicle types only: below this many volts with the ignition off, the vehicle reports
+    # "Low vehicle battery" (app/services/vehicle_battery.py). None = don't watch.
+    low_battery_v = Column(Float, nullable=True)
     created_at   = Column(DateTime(timezone=True), server_default=func.now())
 
 
