@@ -316,6 +316,13 @@ export function WorkspacePage() {
     { headerName: 'Longitude', field: 'longitude', width: 110, valueFormatter: (p) => (p.value != null ? p.value.toFixed(5) : '—') },
     { headerName: 'Speed', field: 'speed', width: 100, valueFormatter: (p) => `${p.value ?? 0} km/h`, type: 'numericColumn' },
     { headerName: 'Odometer', field: 'odometer_km', width: 115, valueFormatter: (p) => (p.value != null ? `${p.value} km` : '—'), type: 'numericColumn' },
+    { colId: 'battery', headerName: 'Battery', width: 105, type: 'numericColumn',
+      headerTooltip: 'Vehicle battery voltage (external voltage, IO 66) in this record; blank if the record has none',
+      valueGetter: (p) => {
+        const v = p.data?.io.find((i) => i.id === 66)?.value;
+        return typeof v === 'number' ? v / 1000 : null;
+      },
+      valueFormatter: (p) => (p.value == null ? '' : `${p.value.toFixed(2)} V`) },
     ...(canPlaces ? [{ headerName: '', width: 56, minWidth: 56, sortable: false, filter: false, pinned: 'right' as const,
       cellRenderer: (p: ICellRendererParams<DeviceEvent>) => p.data && p.data.latitude != null && (
         <Tooltip label="Draw place at this event" withinPortal>
@@ -401,6 +408,19 @@ export function WorkspacePage() {
       valueGetter: (p) => p.data?.st?.rpm ?? null,
       valueFormatter: (p) => (p.value == null ? '' : `${p.value.toLocaleString()} rpm`),
       tooltipValueGetter: (p) => (p.data?.st?.rpm_at ? `Read ${dateTime(p.data.st.rpm_at)} (${ago(p.data.st.rpm_at)})` : undefined) },
+    { colId: 'battery', headerName: 'Battery', width: 110, type: 'numericColumn',
+      headerTooltip: 'Last known vehicle battery voltage (external voltage, IO 66). Red when below the low battery voltage set on the vehicle’s type',
+      valueGetter: (p) => p.data?.st?.battery_v ?? null,
+      valueFormatter: (p) => (p.value == null ? '' : `${p.value.toFixed(2)} V`),
+      cellStyle: (p) => {
+        const limit = p.data?.st?.battery_limit_v;
+        return p.value != null && limit != null && p.value < limit ? { color: 'var(--mantine-color-red-7)', fontWeight: 600 } : null;
+      },
+      tooltipValueGetter: (p) => {
+        const st = p.data?.st;
+        if (!st?.battery_at) return undefined;
+        return `Read ${dateTime(st.battery_at)} (${ago(st.battery_at)})${st.battery_limit_v != null ? ` · low battery alert below ${st.battery_limit_v} V` : ''}`;
+      } },
     { colId: 'faults', headerName: 'Fault codes', hide: true, width: 150,
       headerTooltip: 'Last known engine fault codes, from the OBD port (blank for vehicles that don’t report them)',
       valueGetter: (p) => {

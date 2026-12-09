@@ -84,6 +84,8 @@ export interface IoValue {
   id: number;
   name: string;
   display: string;
+  /** Raw value as the device sent it (e.g. 12440 for 12.44 V) */
+  value?: unknown;
 }
 
 export interface TripEvent {
@@ -418,6 +420,8 @@ export interface FleetStatusRow {
   rpm: number | null; rpm_at: string | null;
   /** Last known engine fault codes; [] when cleared, null for vehicles that never reported them. */
   fault_codes: { code: string; description: string }[] | null; fault_at: string | null;
+  /** Last known vehicle battery voltage (IO 66) and when it was read; the vehicle type's low battery voltage */
+  battery_v: number | null; battery_at: string | null; battery_limit_v: number | null;
 }
 
 // ── Analytics (Reports → Analytics / Expressions) ──

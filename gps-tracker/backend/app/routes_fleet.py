@@ -273,6 +273,7 @@ def fleet_status(request: Request, db: Session = Depends(get_db)):
         "WHERE usergroup_id = :g AND io->>'36' ~ '^[0-9]+$' "
         "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(me.usergroup_id)}).mappings().all()}
     faults = _last_faults(db, me.usergroup_id)
+    battery = _last_battery(db, me.usergroup_id)
     custom = event_labels(db, me.usergroup_id)
     describe = Describer(db, me.usergroup_id).prefetch((r["latitude"], r["longitude"]) for r in rows)
     out = []
@@ -290,8 +291,30 @@ def fleet_status(request: Request, db: Session = Depends(get_db)):
             "rpm": int(rpm[r["imei"]]["rpm"]) if r["imei"] in rpm else None,
             "rpm_at": rpm[r["imei"]]["recorded_at"] if r["imei"] in rpm else None,
             **faults.get(r["imei"], {"fault_codes": None, "fault_at": None}),
+            **battery.get(r["imei"], {"battery_v": None, "battery_at": None, "battery_limit_v": None}),
         })
     return out
+
+
+def _last_battery(db, usergroup_id) -> dict:
+    """Last known vehicle battery voltage (IO 66) per vehicle, with its type's low battery voltage.
+
+    Readings under vehicle_battery.MIN_MV are skipped: the device was unplugged or starting up."""
+    from sqlalchemy import text
+    from app.models_maintenance import MaintenanceLookup
+    from app.services import maintenance_service as ms
+    from app.services.vehicle_battery import MIN_MV
+    rows = db.execute(text(
+        "SELECT DISTINCT ON (imei) imei, recorded_at, (io->>'66')::bigint AS mv FROM device_events "
+        "WHERE usergroup_id = :g AND io->>'66' ~ '^[0-9]+$' AND (io->>'66')::bigint >= :min "
+        "ORDER BY imei, recorded_at DESC, id DESC"), {"g": str(usergroup_id), "min": MIN_MV}).mappings().all()
+    if not rows:
+        return {}
+    limits = {str(t.id): t.low_battery_v for t in db.query(MaintenanceLookup).filter(
+        MaintenanceLookup.usergroup_id == usergroup_id, MaintenanceLookup.kind == "vehicle_type")}
+    types = {imei: v["type_id"] for imei, v in ms.vehicles(db, usergroup_id).items()}
+    return {r["imei"]: {"battery_v": round(r["mv"] / 1000, 2), "battery_at": r["recorded_at"],
+                        "battery_limit_v": limits.get(types.get(r["imei"]) or "")} for r in rows}
 
 
 def _last_faults(db, usergroup_id) -> dict:
